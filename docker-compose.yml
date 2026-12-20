@@ -1,0 +1,122 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql
+    command: >
+      postgres
+      -c shared_buffers=1GB
+      -c work_mem=64MB
+      -c maintenance_work_mem=512MB
+      -c max_wal_size=2GB
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}
+      #SECRET_KEY: ${SECRET_KEY}
+      DB_ENCRYPTION_KEY: ${DB_ENCRYPTION_KEY}
+      INITIAL_ADMIN_USER: ${INITIAL_ADMIN_USER}
+      INITIAL_ADMIN_PASSWORD : ${INITIAL_ADMIN_PASSWORD}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./app:/app/app
+      - storage_data:/storage
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    depends_on:
+      postgres:
+        condition: service_healthy
+  worker:
+    build: .
+    command: python -m app.worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - WORKER_THREADS=4
+      - WORKER_POLL_SEC=1.5
+      - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}
+    volumes:
+      - ./app:/app/app
+      - storage_data:/storage
+    depends_on:
+      - postgres
+  # --- Воркеры раскомментируем после добавления app/worker.py ---
+  # worker_oracle:
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile
+  #   restart: unless-stopped
+  #   env_file: .env
+  #   volumes:
+  #     - ./app:/app/app
+  #     - storage_data:/storage
+  #   command: python -m app.worker --queue extract_oracle --concurrency 2
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+
+  # worker_file:
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile
+  #   restart: unless-stopped
+  #   env_file: .env
+  #   volumes:
+  #     - ./app:/app/app
+  #     - storage_data:/storage
+  #   command: python -m app.worker --queue extract_file --concurrency 4
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+
+  # worker_selenium:
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile.selenium
+  #   restart: unless-stopped
+  #   env_file: .env
+  #   volumes:
+  #     - ./app:/app/app
+  #     - storage_data:/storage
+  #   shm_size: "1gb"
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 2G
+  #   command: python -m app.worker --queue extract_selenium --concurrency 1
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+
+  # worker_export:
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile
+  #   restart: unless-stopped
+  #   env_file: .env
+  #   volumes:
+  #     - ./app:/app/app
+  #     - storage_data:/storage
+  #   command: python -m app.worker --queue transform_export --concurrency 3
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+
+volumes:
+  pg_data:
+  storage_data:

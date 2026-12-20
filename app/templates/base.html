@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>{% block title %}Портал выгрузок и ETL{% endblock %}</title>
+  <link rel="stylesheet" href="/static/vendor/tabler.min.css">
+  <script src="/static/vendor/htmx.min.js"></script>
+  <script defer src="/static/vendor/alpine.min.js"></script>
+</head>
+<body class="layout-fluid">
+  <div class="page">
+    <header class="navbar navbar-expand-md navbar-light d-print-none">
+      <div class="container-xl">
+        <a class="navbar-brand" href="/">ETL Портал</a>
+        <div class="navbar-nav flex-row order-md-last">
+          {% if user %}
+          <span class="nav-link">{{ user.full_name }}</span>
+          <form method="post" action="/logout" class="ms-2">
+            <button type="submit" class="btn btn-outline-secondary btn-sm">Выйти</button>
+          </form>
+          {% endif %}
+        </div>
+        {% if user %}
+        <div class="collapse navbar-collapse">
+          <ul class="navbar-nav">
+            <li class="nav-item"><a class="nav-link" href="/">Каталог отчетов</a></li>
+            <li class="nav-item"><a class="nav-link" href="/pipelines/runs/my">Мои запуски</a></li>
+            <li class="nav-item"><a class="nav-link" href="/dictionaries">Справочники</a></li>
+            {% if user.is_admin %}
+            <li class="nav-item"><a class="nav-link" href="/pipelines/runs/all">Все запуски</a></li>
+            <li class="nav-item"><a class="nav-link" href="/admin/pipelines">Пайплайны</a></li>
+            <li class="nav-item"><a class="nav-link" href="/admin/sources">Источники данных</a></li>
+            <li class="nav-item"><a class="nav-link" href="/admin/connections">Подключения к БД</a></li>
+            <li class="nav-item"><a class="nav-link" href="/admin/folders">Каталоги (папки)</a></li>
+            <li class="nav-item"><a class="nav-link" href="/admin/users">Пользователи и роли</a></li>
+            {% endif %}
+          </ul>
+        </div>
+        {% endif %}
+      </div>
+    </header>
+    <div class="page-wrapper">
+      <div class="page-body">
+        <div class="container-xl">
+          {% block content %}{% endblock %}
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

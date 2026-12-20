@@ -1,0 +1,226 @@
+{% extends "base.html" %}
+{% block title %}Подключения к БД{% endblock %}
+
+{% block content %}
+<div class="row row-cards">
+  <!-- Левая колонка: создание нового подключения -->
+  <div class="col-md-5">
+    <form class="card" method="post" action="/admin/connections/create" x-data="{ dbType: 'oracle' }">
+      <div class="card-header"><h3 class="card-title">Новое подключение к БД</h3></div>
+      <div class="card-body">
+        <div class="mb-3">
+          <label class="form-label">Название подключения</label>
+          <input type="text" name="name" class="form-control" placeholder="Oracle Основная (PROD)" required>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label">СУБД</label>
+          <select name="db_type" class="form-select" x-model="dbType"
+                  @change="$refs.portInput.value = (dbType === 'oracle' ? 1521 : 5432)">
+            {% for val, label in db_types.items() %}
+            <option value="{{ val }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="row g-2 mb-3">
+          <div class="col-md-8">
+            <label class="form-label">Хост / IP</label>
+            <input type="text" name="host" class="form-control" placeholder="10.10.20.15" required>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Порт</label>
+            <input type="number" name="port" x-ref="portInput" value="1521" class="form-control" required>
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label" x-text="dbType === 'oracle' ? 'Service Name или SID' : 'Имя базы данных'"></label>
+          <input type="text" name="service_name" class="form-control" placeholder="ORCLPDB1" required>
+        </div>
+
+        <!-- Специфичные настройки Oracle -->
+        <div x-show="dbType === 'oracle'" class="row g-2 mb-3 p-2 border rounded bg-light">
+          <div class="col-md-6">
+            <label class="form-label small mb-1">Тип идентификатора</label>
+            <select name="connect_identifier_type" class="form-select form-select-sm">
+              <option value="service_name">Service Name</option>
+              <option value="sid">SID</option>
+            </select>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small mb-1">Режим сервера</label>
+            <select name="server_mode" class="form-select form-select-sm">
+              <option value="dedicated" selected>DEDICATED</option>
+              <option value="shared">SHARED</option>
+              <option value="pooled">POOLED</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="row g-2 mb-3">
+          <div class="col-md-6">
+            <label class="form-label">Логин</label>
+            <input type="text" name="username" class="form-control" required>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">Пароль <small class="text-muted">(шифруется)</small></label>
+            <input type="password" name="password" class="form-control" required>
+          </div>
+        </div>
+
+        <div class="row g-2">
+          <div class="col-md-6">
+            <label class="form-label small mb-1">Макс. сессий одновременно</label>
+            <input type="number" name="max_concurrent_sessions" value="2" min="1" max="20" class="form-control form-control-sm">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small mb-1">Таймаут запроса (сек)</label>
+            <input type="number" name="query_timeout_sec" value="5400" min="10" class="form-control form-control-sm">
+          </div>
+        </div>
+      </div>
+
+      <div class="card-footer text-end">
+        <button type="submit" class="btn btn-primary">Сохранить подключение</button>
+      </div>
+    </form>
+  </div>
+    <!-- Правая колонка: список подключений -->
+  <div class="col-md-7">
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">Сохраненные подключения ({{ connections | length }})</h3>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-vcenter card-table">
+          <thead>
+            <tr>
+              <th>Подключение / Адрес</th>
+              <th>Режим / Лимиты</th>
+              <th>Проверка</th>
+              <th class="text-end">Действия</th>
+            </tr>
+          </thead>
+          {% for c in connections %}
+          <tbody x-data="{ editing: false }">
+            <tr>
+              <td>
+                <div class="fw-bold">{{ c.name }}</div>
+                <div class="text-muted small">
+                  <code>{{ c.db_type }}</code> • {{ c.host }}:{{ c.port }}/{{ c.service_name }}
+                </div>
+                <div class="text-muted small">Пользователь: {{ c.username }}</div>
+              </td>
+              <td class="small">
+                {% if c.db_type == 'oracle' %}
+                  <div>{{ c.connect_identifier_type | upper }} / <strong>{{ c.server_mode | upper }}</strong></div>
+                {% endif %}
+                <div class="text-muted">Сессий: {{ c.max_concurrent_sessions }}, таймаут: {{ c.query_timeout_sec }}с</div>
+              </td>
+              <td>
+                <div id="test-res-{{ c.id }}">
+                  <button type="button"
+                          class="btn btn-sm btn-outline-success"
+                          hx-post="/admin/connections/{{ c.id }}/test"
+                          hx-target="#test-res-{{ c.id }}"
+                          hx-swap="innerHTML">
+                    Тест
+                  </button>
+                </div>
+              </td>
+              <td class="text-end">
+                <div class="btn-list justify-content-end flex-nowrap">
+                  <button type="button" @click="editing = !editing" class="btn btn-sm btn-outline-primary">
+                    Изменить
+                  </button>
+                  <form method="post" action="/admin/connections/{{ c.id }}/delete"
+                        onsubmit="return confirm('Удалить подключение «{{ c.name }}»?');">
+                    <button type="submit" class="btn btn-sm btn-outline-danger">Удалить</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+
+            <!-- Выдвижная строка редактирования -->
+            <tr x-show="editing" style="display: none;" class="bg-light">
+              <td colspan="4">
+                <form method="post" action="/admin/connections/{{ c.id }}/update" class="p-2">
+                  <div class="row g-2 mb-2">
+                    <div class="col-md-4">
+                      <label class="form-label small mb-1">Название</label>
+                      <input type="text" name="name" value="{{ c.name }}" class="form-control form-control-sm" required>
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label small mb-1">Хост</label>
+                      <input type="text" name="host" value="{{ c.host }}" class="form-control form-control-sm" required>
+                    </div>
+                    <div class="col-md-2">
+                      <label class="form-label small mb-1">Порт</label>
+                      <input type="number" name="port" value="{{ c.port }}" class="form-control form-control-sm" required>
+                    </div>
+                    <div class="col-md-2">
+                      <label class="form-label small mb-1">Сессий</label>
+                      <input type="number" name="max_concurrent_sessions" value="{{ c.max_concurrent_sessions }}" class="form-control form-control-sm">
+                    </div>
+                  </div>
+
+                  <div class="row g-2 mb-2">
+                    <div class="col-md-4">
+                      <label class="form-label small mb-1">Service Name / SID</label>
+                      <input type="text" name="service_name" value="{{ c.service_name }}" class="form-control form-control-sm" required>
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label small mb-1">Логин</label>
+                      <input type="text" name="username" value="{{ c.username }}" class="form-control form-control-sm" required>
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label small mb-1">Новый пароль (оставьте пустым)</label>
+                      <input type="password" name="new_password" placeholder="Не менять" class="form-control form-control-sm">
+                    </div>
+                  </div>
+
+                  <div class="row g-2 align-items-end">
+                    {% if c.db_type == 'oracle' %}
+                    <div class="col-md-3">
+                      <label class="form-label small mb-1">Идентификатор</label>
+                      <select name="connect_identifier_type" class="form-select form-select-sm">
+                        <option value="service_name" {% if c.connect_identifier_type == 'service_name' %}selected{% endif %}>Service Name</option>
+                        <option value="sid" {% if c.connect_identifier_type == 'sid' %}selected{% endif %}>SID</option>
+                      </select>
+                    </div>
+                    <div class="col-md-3">
+                      <label class="form-label small mb-1">Режим сервера</label>
+                      <select name="server_mode" class="form-select form-select-sm">
+                        <option value="dedicated" {% if c.server_mode == 'dedicated' %}selected{% endif %}>DEDICATED</option>
+                        <option value="shared" {% if c.server_mode == 'shared' %}selected{% endif %}>SHARED</option>
+                        <option value="pooled" {% if c.server_mode == 'pooled' %}selected{% endif %}>POOLED</option>
+                      </select>
+                    </div>
+                    {% endif %}
+                    <div class="col-md-3">
+                      <label class="form-label small mb-1">Таймаут (сек)</label>
+                      <input type="number" name="query_timeout_sec" value="{{ c.query_timeout_sec }}" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-md-3 text-end">
+                      <button type="submit" class="btn btn-sm btn-primary">Сохранить</button>
+                      <button type="button" @click="editing = false" class="btn btn-sm btn-ghost-secondary">Отмена</button>
+                    </div>
+                  </div>
+                </form>
+              </td>
+            </tr>
+          </tbody>
+          {% else %}
+          <tbody>
+            <tr>
+              <td colspan="4" class="text-center text-muted py-4">Подключения к БД еще не добавлены</td>
+            </tr>
+          </tbody>
+          {% endfor %}
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

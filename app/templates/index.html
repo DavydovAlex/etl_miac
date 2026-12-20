@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Каталог отчетов и пайплайнов{% endblock %}
+
+{% macro render_folder_tree(nodes, is_root=True) %}
+  <ul class="list-unstyled {{ 'ps-1' if is_root else 'ps-3 border-start ms-2' }} mb-1">
+    {% for node in nodes %}
+    <li x-data="{ open: true }" class="my-1">
+      <div class="d-flex align-items-center py-1 px-2 rounded hover-bg-light">
+        {% if node.children %}
+        <button type="button"
+                @click="open = !open"
+                class="btn btn-sm btn-outline-secondary p-0 me-2 fw-bold"
+                style="width: 20px; height: 20px; line-height: 1;">
+          <span x-text="open ? '−' : '+'"></span>
+        </button>
+        {% else %}
+        <span class="me-2 text-muted text-center" style="width: 20px; display: inline-block;">•</span>
+        {% endif %}
+
+        <a href="#"
+           class="text-reset text-decoration-none flex-grow-1 {{ 'fw-semibold' if is_root else '' }}"
+           hx-get="/folders/{{ node.folder.id }}/content"
+           hx-target="#folder-content"
+           hx-swap="innerHTML">
+          {{ node.folder.name }}
+        </a>
+      </div>
+
+      {% if node.children %}
+      <div x-show="open" x-transition>
+        {{ render_folder_tree(node.children, is_root=False) }}
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+{% endmacro %}
+
+{% block content %}
+<div class="row row-cards">
+  <!-- Левая панель: дерево каталогов -->
+  <div class="col-md-4 col-lg-3">
+    <div class="card">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <h3 class="card-title">Каталог отчетов</h3>
+        {% if user.is_admin %}
+        <a href="/admin/folders" class="btn btn-sm btn-outline-primary">Настроить</a>
+        {% endif %}
+      </div>
+      <div class="card-body">
+        {% if tree %}
+          {{ render_folder_tree(tree) }}
+        {% else %}
+          <div class="text-muted small">Нет доступных папок</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Правая панель: содержимое выбранной папки (подгружается через HTMX) -->
+  <div class="col-md-8 col-lg-9">
+    <div id="folder-content">
+      <div class="card">
+        <div class="card-body text-center text-muted py-5">
+          Выберите папку в каталоге слева, чтобы увидеть доступные пайплайны и отчеты.
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

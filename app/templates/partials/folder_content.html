@@ -1,0 +1,64 @@
+<div class="card">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <div>
+      <h3 class="card-title mb-0">{{ folder.name }}</h3>
+    </div>
+    {% if user.is_admin %}
+    <a href="/admin/pipelines?folder_id={{ folder.id }}" class="btn btn-sm btn-primary">
+      + Создать пайплайн в этой папке
+    </a>
+    {% endif %}
+  </div>
+
+  {% if folder.pipelines %}
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead>
+        <tr>
+          <th>Отчет / Пайплайн</th>
+          <th>Версия</th>
+          <th class="text-end">Действия</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in folder.pipelines %}
+        <tr>
+          <td>
+            <div class="fw-bold">{{ p.title }}</div>
+            {% if p.description %}
+            <div class="text-muted small">{{ p.description }}</div>
+            {% endif %}
+            <code>{{ p.code }}</code>
+          </td>
+          <td>
+            {% if p.active_version %}
+              <span class="badge bg-blue-lt">v{{ p.active_version.version_num }}</span>
+            {% else %}
+              <span class="text-muted">—</span>
+            {% endif %}
+          </td>
+          <td class="text-end">
+            <div class="btn-list justify-content-end flex-nowrap">
+              <a href="/pipelines/{{ p.id }}/run" class="btn btn-sm btn-success">
+                Запустить
+              </a>
+              {% if user.is_admin %}
+              <a href="/admin/pipelines/{{ p.id }}" class="btn btn-sm btn-outline-secondary">
+                Настроить
+              </a>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body">
+    <div class="text-muted">
+      В этой папке пока нет созданных шаблонов пайплайнов.
+    </div>
+  </div>
+  {% endif %}
+</div>
