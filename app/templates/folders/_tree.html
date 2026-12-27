@@ -1,0 +1,41 @@
+{% macro render_folder_tree(nodes, link_prefix="/folders/", link_suffix="/content", htmx_target="#folder-content", selected_id=None, is_root=True) %}
+  <ul class="list-unstyled {{ 'ps-1' if is_root else 'ps-3 border-start ms-2' }} mb-1">
+    {% for node in nodes %}
+    <li x-data="{ open: true }" class="my-1">
+      <div class="d-flex align-items-center py-1 px-2 rounded {{ 'bg-primary-lt fw-bold' if selected_id == node.folder.id else 'hover-bg-light' }}">
+        {% if node.children %}
+        <button type="button"
+                @click="open = !open"
+                class="btn btn-sm btn-outline-secondary p-0 me-2 fw-bold"
+                style="width: 20px; height: 20px; line-height: 1;">
+          <span x-text="open ? '−' : '+'"></span>
+        </button>
+        {% else %}
+        <span class="me-2 text-muted text-center" style="width: 20px; display: inline-block;">•</span>
+        {% endif %}
+
+        {% if htmx_target %}
+        <a href="#"
+           class="text-reset text-decoration-none flex-grow-1 {{ 'fw-semibold' if is_root else '' }}"
+           hx-get="{{ link_prefix }}{{ node.folder.id }}{{ link_suffix }}"
+           hx-target="{{ htmx_target }}"
+           hx-swap="innerHTML">
+          {{ node.folder.name }}
+        </a>
+        {% else %}
+        <a href="{{ link_prefix }}{{ node.folder.id }}{{ link_suffix }}"
+           class="text-reset text-decoration-none flex-grow-1 {{ 'fw-semibold' if is_root else '' }}">
+          {{ node.folder.name }}
+        </a>
+        {% endif %}
+      </div>
+
+      {% if node.children %}
+      <div x-show="open" x-transition>
+        {{ render_folder_tree(node.children, link_prefix, link_suffix, htmx_target, selected_id, is_root=False) }}
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+{% endmacro %}

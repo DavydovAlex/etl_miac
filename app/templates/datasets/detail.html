@@ -1,0 +1,241 @@
+{% extends "base.html" %}
+{% block title %}{{ dataset.title }} — Настройка датасета{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+  <div>
+    <div class="text-muted small"><a href="/datasets">← Все датасеты</a></div>
+    <h2 class="mb-0">
+      {{ dataset.title }} <code>{{ dataset.code }}</code>
+      {% if version %}
+      <span class="badge bg-blue-lt ms-1">v{{ version.version_num }}</span>
+      {% endif %}
+      <span class="badge bg-azure-lt ms-1">{{ dataset_kinds.get(dataset.kind, dataset.kind) }}</span>
+    </h2>
+  </div>
+
+  {% if user.has_perm('source:manage') %}
+  <form method="post" action="/datasets/{{ dataset.id }}/delete"
+        onsubmit="return confirm('Удалить датасет «{{ dataset.title }}» и все его версии?');">
+    <button type="submit" class="btn btn-outline-danger">Удалить датасет</button>
+  </form>
+  {% endif %}
+</div>
+
+<form class="card" method="post" action="/datasets/{{ dataset.id }}/update"
+      x-data='{
+        sqlText: {{ ((version.sql_text if version else "") or "") | tojson }},
+        params: {{ initial_params | tojson }},
+        fields: {{ initial_fields | tojson }},
+        addParam() {
+          this.params.push({ param_name: "", param_type: "text", default_label: "", is_required: true });
+        },
+        removeParam(idx) {
+          this.params.splice(idx, 1);
+        },
+        detectParamsFromSql() {
+          const matches = [...this.sqlText.matchAll(/(?<!:):([a-zA-Z_][a-zA-Z0-9_]*)/g)].map(m => m[1]);
+          const unique = [...new Set(matches)];
+          const existing = new Set(this.params.map(p => p.param_name));
+          unique.forEach(name => {
+            if (!existing.has(name)) {
+              const isDate = name.includes("date") || name.includes("dt");
+              this.params.push({
+                param_name: name,
+                param_type: isDate ? "date" : "text",
+                default_label: name,
+                is_required: true
+              });
+            }
+          });
+        },
+        addField() {
+          this.fields.push({ field_name: "", source_column_name: "", column_index: "", data_type: "string", is_required: true, description: "" });
+        },
+        removeField(idx) {
+          this.fields.splice(idx, 1);
+        }
+      }'
+      @submit="$refs.fieldsJson.value = JSON.stringify(fields); $refs.paramsJson.value = JSON.stringify(params)">
+
+  <input type="hidden" name="fields_json" x-ref="fieldsJson">
+  <input type="hidden" name="params_json" x-ref="paramsJson">
+
+  <div class="card-body">
+    <div class="row g-3 mb-3">
+      <div class="col-md-5">
+        <label class="form-label required">Название датасета</label>
+        <input type="text" name="title" value="{{ dataset.title }}" class="form-control" required>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Папка каталога</label>
+        <select name="folder_id" class="form-select">
+          <option value="">— Без папки —</option>
+          {% for opt_id, opt_label in folder_options %}
+          <option value="{{ opt_id }}" {% if dataset.folder_id == opt_id %}selected{% endif %}>{{ opt_label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label">Комментарий к новой версии</label>
+        <input type="text" name="comment" placeholder="Что изменилось?" class="form-control">
+      </div>
+    </div>
+
+    <div class="mb-3">
+      <label class="form-label">Описание</label>
+      <input type="text" name="description" value="{{ dataset.description or '' }}" class="form-control">
+    </div>
+
+    {% if dataset.kind == 'db_query' %}
+    <div class="border rounded p-3 bg-light mb-3">
+      <div class="mb-3">
+        <label class="form-label">Подключение к БД</label>
+        <select name="connection_id" class="form-select">
+          <option value="">— Выберите подключение —</option>
+          {% for conn in connections %}
+          <option value="{{ conn.id }}" {% if version and version.connection_id == conn.id %}selected{% endif %}>
+            {{ conn.name }} ({{ conn.db_type }} / {{ conn.server_mode | upper }})
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="mb-3">
+        <div class="d-flex justify-content-between align-items-center mb-1">
+          <label class="form-label mb-0">SQL-запрос <small class="text-muted">(bind-переменные через :param)</small></label>
+          <button type="button" @click="detectParamsFromSql()" class="btn btn-sm btn-ghost-primary py-0 px-2">
+            Найти :param из SQL
+          </button>
+        </div>
+        <textarea name="sql_text" x-model="sqlText" rows="6" class="form-control font-monospace" required></textarea>
+      </div>
+      <div class="row g-2">
+        <div class="col-md-6">
+          <label class="form-label small mb-1">Колонка для батчинга по датам</label>
+          <input type="text" name="split_column" value="{{ (version.split_column if version else '') or '' }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small mb-1">Размер чанка (строк)</label>
+          <input type="number" name="chunk_size" value="{{ (version.chunk_size if version else 50000) or 50000 }}" class="form-control form-control-sm">
+        </div>
+      </div>
+    </div>
+
+    {% elif dataset.kind == 'file_upload' %}
+    <div class="border rounded p-3 bg-light mb-3">
+      <div class="row g-2 mb-2">
+        <div class="col-md-6">
+          <label class="form-label small mb-1">Разрешенные форматы</label>
+          <input type="text" name="allowed_ext"
+                 value="{{ (version.allowed_extensions if version else '.xlsx, .csv') or '.xlsx, .csv' }}"
+                 class="form-control form-control-sm">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label small mb-1">Разделитель для CSV</label>
+          {% set cur_delim = (version.csv_delimiter if version else 'auto') or 'auto' %}
+          <select name="csv_delimiter" class="form-select form-select-sm">
+            <option value="auto" {% if cur_delim == 'auto' %}selected{% endif %}>Авто (; или ,)</option>
+            <option value=";" {% if cur_delim == ';' %}selected{% endif %}>Точка с запятой (;)</option>
+            <option value="," {% if cur_delim == ',' %}selected{% endif %}>Запятая (,)</option>
+            <option value="\t" {% if cur_delim == '\t' %}selected{% endif %}>Табуляция (Tab)</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label class="form-label small mb-1">Имя листа Excel <small class="text-muted">(пусто = первый лист)</small></label>
+        <input type="text" name="sheet_name" value="{{ (version.sheet_name if version else '') or '' }}" class="form-control form-control-sm">
+      </div>
+    </div>
+
+    {% elif dataset.kind == 'python' %}
+    <div class="border rounded p-3 bg-light mb-3">
+      <div>
+        <label class="form-label">Зарегистрированный Python-обработчик</label>
+        {% set cur_handler = (version.handler_name if version else '') or '' %}
+        <select name="handler_name" class="form-select font-monospace" required>
+          <option value="">— Выберите обработчик —</option>
+          {% for h_name in python_handlers %}
+          <option value="{{ h_name }}" {% if cur_handler == h_name %}selected{% endif %}>{{ h_name }}</option>
+          {% endfor %}
+          {% if cur_handler and cur_handler not in python_handlers %}
+          <option value="{{ cur_handler }}" selected>{{ cur_handler }} (не найден в коде)</option>
+          {% endif %}
+        </select>
+      </div>
+    </div>
+    {% endif %}
+       <!-- Редактор входных bind-переменных -->
+    <div class="border rounded p-3 bg-light mb-3">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="fw-bold">Входные bind-переменные (:param)</span>
+        <button type="button" @click="addParam()" class="btn btn-sm btn-outline-primary">+ Переменная</button>
+      </div>
+
+      <template x-for="(p, pIdx) in params" :key="pIdx">
+        <div class="row g-2 mb-2 align-items-center">
+          <div class="col-md-4">
+            <input type="text" x-model="p.param_name" placeholder="имя (date_from)" class="form-control form-control-sm font-monospace">
+          </div>
+          <div class="col-md-4">
+            <input type="text" x-model="p.default_label" placeholder="Подпись (Дата с)" class="form-control form-control-sm">
+          </div>
+          <div class="col-md-3">
+            <select x-model="p.param_type" class="form-select form-select-sm">
+              {% for val, label in param_types.items() %}
+              <option value="{{ val }}">{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-1 text-end">
+            <button type="button" @click="removeParam(pIdx)" class="btn btn-sm btn-ghost-danger px-1">×</button>
+          </div>
+        </div>
+      </template>
+      <div x-show="params.length === 0" class="text-muted small">Без входных параметров.</div>
+    </div>
+
+    <!-- Редактор схемы колонок -->
+    <div class="border rounded p-3 bg-light">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="fw-bold">Схема колонок (Поиск: код → шапка → №)</span>
+        <button type="button" @click="addField()" class="btn btn-sm btn-outline-primary">+ Колонка</button>
+      </div>
+
+      <template x-for="(f, fIdx) in fields" :key="fIdx">
+        <div class="row g-2 mb-2 align-items-center">
+          <div class="col-md-3">
+            <input type="text" x-model="f.field_name" placeholder="код (mo)" class="form-control form-control-sm font-monospace">
+          </div>
+          <div class="col-md-3">
+            <input type="text" x-model="f.source_column_name" placeholder="Шапка (МО)" class="form-control form-control-sm">
+          </div>
+          <div class="col-md-1">
+            <input type="number" x-model="f.column_index" min="1" placeholder="№" class="form-control form-control-sm px-1 text-center">
+          </div>
+          <div class="col-md-2">
+            <select x-model="f.data_type" class="form-select form-select-sm">
+              {% for val, label in field_types.items() %}
+              <option value="{{ val }}">{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-2">
+            <input type="text" x-model="f.description" placeholder="Описание" class="form-control form-control-sm">
+          </div>
+          <div class="col-md-1 text-end">
+            <input type="checkbox" x-model="f.is_required" class="form-check-input me-1" title="Обязательное">
+            <button type="button" @click="removeField(fIdx)" class="btn btn-sm btn-ghost-danger px-1">×</button>
+          </div>
+        </div>
+      </template>
+      <div x-show="fields.length === 0" class="text-muted small">Колонки не описаны (будут загружены все поля как TEXT).</div>
+    </div>
+  </div>
+
+  {% if user.has_perm('source:manage') %}
+  <div class="card-footer text-end">
+    <button type="submit" class="btn btn-primary">Сохранить как новую версию</button>
+  </div>
+  {% endif %}
+</form>
+{% endblock %}

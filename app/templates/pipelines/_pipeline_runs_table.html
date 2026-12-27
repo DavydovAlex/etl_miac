@@ -1,0 +1,80 @@
+<div class="table-responsive"
+     {% if runs | selectattr("status", "in", ["pending", "running"]) | list %}
+     hx-get="/pipelines/{{ pipeline.id }}/runs-table"
+     hx-trigger="every 3s"
+     hx-swap="outerHTML"
+     {% endif %}>
+  <table class="table table-vcenter card-table">
+    <thead>
+      <tr>
+        <th>ID / Дата</th>
+        <th>Параметры</th>
+        <th>Статус / Очередь</th>
+        <th>Строк</th>
+        <th class="text-end">Результат</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in runs %}
+      <tr>
+        <td>
+          <div class="fw-bold">#{{ r.id }}</div>
+          <div class="text-muted small">{{ r.created_at.strftime('%d.%m.%Y %H:%M:%S') if r.created_at else '' }}</div>
+          {% if user.has_perm('run:view_all') and r.started_by %}
+          <div class="text-muted small">{{ r.started_by.full_name }}</div>
+          {% endif %}
+        </td>
+        <td class="small">
+          {% for k, v in r.params_values.items() %}
+            {% if not k.startswith('__') %}
+            <div><span class="text-muted">{{ k }}:</span> <strong>{{ v }}</strong></div>
+            {% endif %}
+          {% else %}
+            <span class="text-muted">Без параметров</span>
+          {% endfor %}
+        </td>
+        <td>
+          {% if r.status == 'done' %}
+            <span class="badge bg-success-lt">Готово</span>
+          {% elif r.status == 'running' %}
+            <span class="badge bg-blue-lt">Выполняется...</span>
+          {% elif r.status == 'pending' %}
+            {% set pos = queue_positions.get(r.id) %}
+            <span class="badge bg-azure-lt">
+              В очереди{% if pos %} (#{{ pos }}){% endif %}
+            </span>
+          {% elif r.status == 'cancelled' %}
+            <span class="badge bg-secondary-lt">Отменено</span>
+          {% else %}
+            <span class="badge bg-danger-lt">Ошибка</span>
+            {% if r.error_message %}
+            <div class="text-danger small mt-1" style="max-width: 280px;">{{ r.error_message }}</div>
+            {% endif %}
+          {% endif %}
+        </td>
+        <td>{{ r.row_count if r.row_count is not none else '—' }}</td>
+        <td class="text-end">
+          {% if r.status == 'done' and r.result_file_path %}
+            <a href="/pipelines/runs/{{ r.id }}/download" class="btn btn-sm btn-primary">
+              Скачать файл
+            </a>
+          {% elif r.status == 'pending' and (r.started_by_id == user.id or user.has_perm('run:cancel_any')) %}
+            <form method="post" action="/pipelines/runs/{{ r.id }}/cancel" class="d-inline"
+                  onsubmit="return confirm('Отменить запуск #{{ r.id }}?');">
+              <button type="submit" class="btn btn-sm btn-outline-danger">Отменить</button>
+            </form>
+          {% elif r.status in ['pending', 'running'] %}
+            <span class="text-muted small">Ожидайте...</span>
+          {% else %}
+            <span class="text-muted">—</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="5" class="text-center text-muted py-4">Запусков еще не было</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

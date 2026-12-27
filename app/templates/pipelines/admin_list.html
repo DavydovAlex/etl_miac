@@ -1,0 +1,231 @@
+{% extends "base.html" %}
+{% block title %}Конструктор пайплайнов{% endblock %}
+
+{% block content %}
+<div class="row row-cards">
+  <div class="col-lg-8">
+    <form class="card" method="post" action="/admin/pipelines/create"
+          x-data='{
+            datasetsParams: {{ datasets_params_map | tojson }},
+            allDatasets: [
+              {% for ds in datasets %}
+              {
+                id: {{ ds.id }},
+                title: {{ ds.title | tojson }},
+                code: {{ ds.code | tojson }},
+                kind: {{ ds.kind | tojson }},
+                kindLabel: {{ dataset_kinds.get(ds.kind, ds.kind) | tojson }}
+              },
+              {% endfor %}
+            ],
+            steps: [
+              {
+                step_type: "dataset",
+                alias: "t_main",
+                dataset_id: "",
+                sql_text: "",
+                handler_name: "",
+                row_source_alias: "",
+                row_batch_size: 1,
+                row_deduplicate: false,
+                // ...
+              }
+            ],
+            exports: [
+              { source_alias: "t_main", file_format: "xlsx", filename_template: "", sheet_name: "", max_rows_per_file: "", csv_delimiter: ";" }
+            ],
+            getDatasetLabel(id) {
+              const found = this.allDatasets.find(d => String(d.id) === String(id));
+              return found ? `[${found.kindLabel}] ${found.title} (${found.code})` : "";
+            },
+            onDatasetChange(step) {
+              const declared = this.datasetsParams[String(step.dataset_id)] || [];
+              if (!declared.length) return;
+              const existing = new Set((step.inputs || []).map(b => b.param_name));
+              declared.forEach(p => {
+                if (!existing.has(p.param_name)) {
+                  step.inputs.push({
+                    param_name: p.param_name,
+                    source_mode: "manual",
+                    label: p.default_label || p.param_name,
+                    param_type: p.param_type || "text",
+                    is_required: p.is_required,
+                    ref_step_order: "",
+                    ref_param_name: "",
+                    ref_table_alias: "",
+                    ref_column_name: ""
+                  });
+                }
+              });
+            },
+            addStep(type) {
+              const num = this.steps.length + 1;
+              this.steps.push({
+                step_type: type,
+                alias: type === "sql" ? "t_joined_" + num : (type === "datamart_write" ? "dm_export_" + num : "t_step_" + num),
+                dataset_id: "",
+                sql_text: "",
+                handler_name: "",
+                row_source_alias: "",
+                row_batch_size: 1,
+                row_deduplicate: false,
+                dm_source_alias: this.steps.length ? this.steps[this.steps.length - 1].alias : "t_main",
+                dm_target_table: "",
+                dm_write_mode: "replace_slice",
+                dm_slice_column: "report_month",
+                dm_slice_param: "report_month",
+                dm_index_columns: "",
+                inputs: []
+              });
+            },
+            removeStep(idx) {
+              if (this.steps.length <= 1) return;
+              this.steps.splice(idx, 1);
+            },
+            moveUp(idx) {
+              if (idx <= 0) return;
+              [this.steps[idx - 1], this.steps[idx]] = [this.steps[idx], this.steps[idx - 1]];
+            },
+            moveDown(idx) {
+              if (idx >= this.steps.length - 1) return;
+              [this.steps[idx], this.steps[idx + 1]] = [this.steps[idx + 1], this.steps[idx]];
+            },
+            addInput(stepIdx) {
+              this.steps[stepIdx].inputs.push({
+                param_name: "", source_mode: "manual", label: "", param_type: "text",
+                is_required: true, ref_step_order: "", ref_param_name: "", ref_table_alias: "", ref_column_name: ""
+              });
+            },
+            removeInput(stepIdx, bIdx) { this.steps[stepIdx].inputs.splice(bIdx, 1); },
+            hasRowInputs(step) { return (step.inputs || []).some(b => b.source_mode === "from_step_rows"); },
+            addExport() {
+              const lastAlias = this.steps.length ? this.steps[this.steps.length - 1].alias : "";
+              this.exports.push({
+                source_alias: lastAlias,
+                file_format: "xlsx",
+                filename_template: "",
+                sheet_name: "",
+                max_rows_per_file: "",
+                csv_delimiter: ";"
+              });
+            },
+            removeExport(idx) { this.exports.splice(idx, 1); },
+            prepareSubmit() {
+              const payload = this.steps.map(s => {
+                let cfg = {};
+                if (this.hasRowInputs(s)) {
+                  cfg.row_driver = {
+                    source_alias: s.row_source_alias || "",
+                    batch_size: parseInt(s.row_batch_size) || 1,
+                    deduplicate: !!s.row_deduplicate
+                  };
+                }
+                if (s.step_type === "datamart_write") {
+                  cfg = {
+                    ...cfg,
+                    source_alias: s.dm_source_alias || "",
+                    target_table: s.dm_target_table || s.alias,
+                    write_mode: s.dm_write_mode || "replace_slice",
+                    slice_column: s.dm_slice_column || "",
+                    slice_param: s.dm_slice_param || "",
+                    index_columns: s.dm_index_columns || ""
+                  };
+                }
+                return { ...s, config: cfg };
+              });
+              this.$refs.stepsJson.value = JSON.stringify(payload);
+              this.$refs.exportsJson.value = JSON.stringify(this.exports);
+            }
+          }'
+          @submit="prepareSubmit()">
+
+      <input type="hidden" name="steps_json" x-ref="stepsJson">
+      <input type="hidden" name="exports_json" x-ref="exportsJson">
+
+      <div class="card-header"><h3 class="card-title">Новый пайплайн (отчет)</h3></div>
+      <div class="card-body">
+        <div class="row g-2 mb-3">
+          <div class="col-md-5">
+            <label class="form-label required">Код <small class="text-muted">(латиницей)</small></label>
+            <input type="text" name="code" class="form-control" placeholder="rep_payments_reconcile" required>
+          </div>
+          <div class="col-md-7">
+            <label class="form-label required">Папка в каталоге</label>
+            <select name="folder_id" class="form-select" required>
+              <option value="">— Выберите папку —</option>
+              {% for opt_id, opt_label in folder_options %}
+              <option value="{{ opt_id }}" {% if selected_folder_id == opt_id %}selected{% endif %}>{{ opt_label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label required">Название отчета</label>
+          <input type="text" name="title" class="form-control" placeholder="Сверка платежей по филиалам" required>
+        </div>
+
+        <div class="mb-4">
+          <label class="form-label">Описание (инструкция для пользователя)</label>
+          <input type="text" name="description" class="form-control">
+        </div>
+
+        {% include "pipelines/_builder_fields.html" %}
+
+        <div>
+          <label class="form-label">Комментарий к версии v1</label>
+          <input type="text" name="comment" value="Первоначальная версия" class="form-control form-control-sm">
+        </div>
+      </div>
+
+      {% if user.has_perm('pipeline:manage') %}
+      <div class="card-footer text-end">
+        <button type="submit" class="btn btn-primary">Создать пайплайн</button>
+      </div>
+      {% endif %}
+    </form>
+  </div>
+
+  <!-- Правая колонка: список созданных пайплайнов -->
+  <div class="col-lg-4">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Созданные пайплайны ({{ pipelines | length }})</h3></div>
+      <div class="table-responsive">
+        <table class="table table-vcenter card-table">
+          <thead>
+            <tr>
+              <th>Отчет / Папка</th>
+              <th>Версия</th>
+              <th class="text-end">Действия</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in pipelines %}
+            <tr>
+              <td>
+                <a href="/admin/pipelines/{{ p.id }}" class="fw-bold text-reset">{{ p.title }}</a>
+                <div class="text-muted small">Папка: {{ p.folder.name if p.folder else '—' }}</div>
+                <code>{{ p.code }}</code>
+              </td>
+              <td>
+                {% if p.active_version %}
+                  <span class="badge bg-blue-lt">v{{ p.active_version.version_num }}</span>
+                  <div class="text-muted small">{{ p.active_version.steps | length }} шаг(ов)</div>
+                {% else %}
+                  <span class="text-muted">—</span>
+                {% endif %}
+              </td>
+              <td class="text-end">
+                <a href="/admin/pipelines/{{ p.id }}" class="btn btn-sm btn-outline-primary">Открыть</a>
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="3" class="text-center text-muted py-4">Пайплайны еще не созданы</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

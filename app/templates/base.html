@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/static/vendor/tabler.min.css">
   <script src="/static/vendor/htmx.min.js"></script>
   <script defer src="/static/vendor/alpine.min.js"></script>
+  <style>[x-cloak] { display: none !important; }</style>
 </head>
 <body class="layout-fluid">
   <div class="page">
@@ -24,15 +25,36 @@
         {% if user %}
         <div class="collapse navbar-collapse">
           <ul class="navbar-nav">
+            {% if user.has_perm('pipeline:view') %}
             <li class="nav-item"><a class="nav-link" href="/">Каталог отчетов</a></li>
             <li class="nav-item"><a class="nav-link" href="/pipelines/runs/my">Мои запуски</a></li>
+            {% endif %}
+
+            {% if user.has_perm('dict:view') %}
             <li class="nav-item"><a class="nav-link" href="/dictionaries">Справочники</a></li>
-            {% if user.is_admin %}
+            {% endif %}
+
+            {% if user.has_perm('run:view_all') %}
             <li class="nav-item"><a class="nav-link" href="/pipelines/runs/all">Все запуски</a></li>
+            {% endif %}
+
+            {% if user.has_perm('pipeline:manage') %}
             <li class="nav-item"><a class="nav-link" href="/admin/pipelines">Пайплайны</a></li>
-            <li class="nav-item"><a class="nav-link" href="/admin/sources">Источники данных</a></li>
+            {% endif %}
+
+            {% if user.has_perm('source:view') %}
+            <li class="nav-item"><a class="nav-link" href="/datasets">Датасеты</a></li>
+            {% endif %}
+
+            {% if user.has_perm('db:view') or user.has_perm('db:manage') %}
             <li class="nav-item"><a class="nav-link" href="/admin/connections">Подключения к БД</a></li>
+            {% endif %}
+
+            {% if user.has_perm('folder:manage') %}
             <li class="nav-item"><a class="nav-link" href="/admin/folders">Каталоги (папки)</a></li>
+            {% endif %}
+
+            {% if user.has_perm('user:manage') %}
             <li class="nav-item"><a class="nav-link" href="/admin/users">Пользователи и роли</a></li>
             {% endif %}
           </ul>

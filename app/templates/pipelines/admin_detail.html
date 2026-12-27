@@ -1,0 +1,225 @@
+{% extends "base.html" %}
+{% block title %}{{ pipeline.title }} — Пайплайн{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+  <div>
+    <div class="text-muted small"><a href="/admin/pipelines">← Все пайплайны</a></div>
+    <h2 class="mb-0">{{ pipeline.title }} <code>{{ pipeline.code }}</code></h2>
+  </div>
+
+  <div class="btn-list">
+    {% if user.has_perm('pipeline:run') %}
+    <a href="/pipelines/{{ pipeline.id }}/run" class="btn btn-success">Запустить отчет</a>
+    {% endif %}
+    {% if user.has_perm('pipeline:manage') %}
+    <form method="post" action="/admin/pipelines/{{ pipeline.id }}/delete"
+          onsubmit="return confirm('Удалить пайплайн «{{ pipeline.title }}» и всю историю его запусков?');">
+      <button type="submit" class="btn btn-outline-danger">Удалить пайплайн</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="row row-cards">
+  <!-- Левая колонка: история версий -->
+  <div class="col-md-3">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Версии ({{ pipeline.versions | length }})</h3></div>
+      <div class="list-group list-group-flush">
+        {% for v in pipeline.versions %}
+        <div class="list-group-item {{ 'bg-light' if selected_version and v.id == selected_version.id else '' }}">
+          <div class="d-flex justify-content-between align-items-center">
+            <a href="/admin/pipelines/{{ pipeline.id }}?version_id={{ v.id }}" class="fw-bold">
+              Версия v{{ v.version_num }}
+            </a>
+            {% if pipeline.active_version_id == v.id %}
+              <span class="badge bg-success-lt">Актуальная</span>
+            {% endif %}
+          </div>
+          <div class="text-muted small mt-1">Шагов: {{ v.steps | length }}</div>
+          {% if v.comment %}<div class="text-muted small">{{ v.comment }}</div>{% endif %}
+          {% if v.created_by %}<div class="text-muted small">Автор: {{ v.created_by.full_name }}</div>{% endif %}
+
+          {% if pipeline.active_version_id != v.id and user.has_perm('pipeline:manage') %}
+          <form method="post" action="/admin/pipelines/{{ pipeline.id }}/versions/{{ v.id }}/activate" class="mt-2">
+            <button type="submit" class="btn btn-sm btn-outline-success w-100">Сделать актуальной</button>
+          </form>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Правая колонка: конструктор новой версии -->
+  <div class="col-md-9">
+    <form class="card" method="post" action="/admin/pipelines/{{ pipeline.id }}/new-version"
+          x-data='{
+            datasetsParams: {{ datasets_params_map | tojson }},
+            allDatasets: [
+              {% for ds in datasets %}
+              {
+                id: {{ ds.id }},
+                title: {{ ds.title | tojson }},
+                code: {{ ds.code | tojson }},
+                kind: {{ ds.kind | tojson }},
+                kindLabel: {{ dataset_kinds.get(ds.kind, ds.kind) | tojson }}
+              },
+              {% endfor %}
+            ],
+            steps: {{ initial_steps | tojson }},
+            exports: {{ initial_exports | tojson }},
+            getDatasetLabel(id) {
+              const found = this.allDatasets.find(d => String(d.id) === String(id));
+              return found ? `[${found.kindLabel}] ${found.title} (${found.code})` : "";
+            },
+            onDatasetChange(step) {
+              const declared = this.datasetsParams[String(step.dataset_id)] || [];
+              if (!declared.length) return;
+              const existing = new Set((step.inputs || []).map(b => b.param_name));
+              declared.forEach(p => {
+                if (!existing.has(p.param_name)) {
+                  step.inputs.push({
+                    param_name: p.param_name,
+                    source_mode: "manual",
+                    label: p.default_label || p.param_name,
+                    param_type: p.param_type || "text",
+                    is_required: p.is_required,
+                    ref_step_order: "",
+                    ref_param_name: "",
+                    ref_table_alias: "",
+                    ref_column_name: ""
+                  });
+                }
+              });
+            },
+            addStep(type) {
+              const num = this.steps.length + 1;
+              this.steps.push({
+                step_type: type,
+                alias: type === "sql" ? "t_joined_" + num : "t_step_" + num,
+                dataset_id: "",
+                sql_text: "",
+                handler_name: "",
+                row_source_alias: "",
+                row_batch_size: 1,
+                row_deduplicate: false,
+                dm_source_alias: this.steps.length ? this.steps[this.steps.length - 1].alias : "t_main",
+                dm_target_table: "",
+                dm_write_mode: "replace_slice",
+                dm_slice_column: "report_month",
+                dm_slice_param: "report_month",
+                dm_index_columns: "",
+                inputs: []
+              });
+            },
+            removeStep(idx) {
+              if (this.steps.length <= 1) return;
+              this.steps.splice(idx, 1);
+            },
+            moveUp(idx) {
+              if (idx <= 0) return;
+              [this.steps[idx - 1], this.steps[idx]] = [this.steps[idx], this.steps[idx - 1]];
+            },
+            moveDown(idx) {
+              if (idx >= this.steps.length - 1) return;
+              [this.steps[idx], this.steps[idx + 1]] = [this.steps[idx + 1], this.steps[idx]];
+            },
+            addInput(stepIdx) {
+              this.steps[stepIdx].inputs.push({
+                param_name: "", source_mode: "manual", label: "", param_type: "text",
+                is_required: true, ref_step_order: "", ref_param_name: "", ref_table_alias: "", ref_column_name: ""
+              });
+            },
+            removeInput(stepIdx, bIdx) { this.steps[stepIdx].inputs.splice(bIdx, 1); },
+            hasRowInputs(step) { return (step.inputs || []).some(b => b.source_mode === "from_step_rows"); },
+            addExport() {
+              const lastAlias = this.steps.length ? this.steps[this.steps.length - 1].alias : "";
+              this.exports.push({
+                source_alias: lastAlias,
+                file_format: "xlsx",
+                filename_template: "",
+                sheet_name: "",
+                max_rows_per_file: "",
+                csv_delimiter: ";"
+              });
+            },
+            removeExport(idx) { this.exports.splice(idx, 1); },
+            prepareSubmit() {
+              const payload = this.steps.map(s => {
+                let cfg = {};
+                if (this.hasRowInputs(s)) {
+                  cfg.row_driver = {
+                    source_alias: s.row_source_alias || "",
+                    batch_size: parseInt(s.row_batch_size) || 1,
+                    deduplicate: !!s.row_deduplicate
+                  };
+                }
+                if (s.step_type === "datamart_write") {
+                  cfg = {
+                    ...cfg,
+                    source_alias: s.dm_source_alias || "",
+                    target_table: s.dm_target_table || s.alias,
+                    write_mode: s.dm_write_mode || "replace_slice",
+                    slice_column: s.dm_slice_column || "",
+                    slice_param: s.dm_slice_param || "",
+                    index_columns: s.dm_index_columns || ""
+                  };
+                }
+                return { ...s, config: cfg };
+              });
+              this.$refs.stepsJson.value = JSON.stringify(payload);
+              this.$refs.exportsJson.value = JSON.stringify(this.exports);
+            }
+          }'
+          @submit="prepareSubmit()">
+
+      <input type="hidden" name="steps_json" x-ref="stepsJson">
+      <input type="hidden" name="exports_json" x-ref="exportsJson">
+
+      <div class="card-header">
+        <h3 class="card-title">
+          Редактирование на базе версии
+          {% if selected_version %}v{{ selected_version.version_num }}{% endif %}
+        </h3>
+      </div>
+
+      <div class="card-body">
+        <div class="row g-2 mb-3">
+          <div class="col-md-6">
+            <label class="form-label required">Название отчета</label>
+            <input type="text" name="title" value="{{ pipeline.title }}" class="form-control" required>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label required">Папка в каталоге</label>
+            <select name="folder_id" class="form-select" required>
+              {% for opt_id, opt_label in folder_options %}
+              <option value="{{ opt_id }}" {% if pipeline.folder_id == opt_id %}selected{% endif %}>{{ opt_label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <label class="form-label">Описание</label>
+          <input type="text" name="description" value="{{ pipeline.description or '' }}" class="form-control">
+        </div>
+
+        {% include "pipelines/_builder_fields.html" %}
+
+        <div>
+          <label class="form-label">Комментарий к новой версии</label>
+          <input type="text" name="comment" value="Обновление конфигурации" class="form-control form-control-sm">
+        </div>
+      </div>
+
+      {% if user.has_perm('pipeline:manage') %}
+      <div class="card-footer text-end">
+        <button type="submit" class="btn btn-primary">Сохранить как новую версию</button>
+      </div>
+      {% endif %}
+    </form>
+  </div>
+</div>
+{% endblock %}

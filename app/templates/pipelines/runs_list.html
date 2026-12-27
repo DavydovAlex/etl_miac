@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}{{ page_title }}{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+  <h2 class="mb-0">{{ page_title }}</h2>
+
+  <!-- Фильтр по статусам -->
+  <div class="btn-list">
+    <a href="{{ filter_url }}" class="btn btn-sm {{ 'btn-primary' if not selected_status else 'btn-outline-secondary' }}">Все</a>
+    <a href="{{ filter_url }}?status=pending" class="btn btn-sm {{ 'btn-primary' if selected_status == 'pending' else 'btn-outline-secondary' }}">В очереди</a>
+    <a href="{{ filter_url }}?status=running" class="btn btn-sm {{ 'btn-primary' if selected_status == 'running' else 'btn-outline-secondary' }}">Выполняются</a>
+    <a href="{{ filter_url }}?status=done" class="btn btn-sm {{ 'btn-primary' if selected_status == 'done' else 'btn-outline-secondary' }}">Готовые</a>
+    <a href="{{ filter_url }}?status=failed" class="btn btn-sm {{ 'btn-primary' if selected_status == 'failed' else 'btn-outline-secondary' }}">С ошибкой</a>
+    <a href="{{ filter_url }}?status=cancelled" class="btn btn-sm {{ 'btn-primary' if selected_status == 'cancelled' else 'btn-outline-secondary' }}">Отмененные</a>
+  </div>
+</div>
+
+<div class="card">
+  {% include "pipelines/_global_runs_table.html" %}
+</div>
+{% endblock %}

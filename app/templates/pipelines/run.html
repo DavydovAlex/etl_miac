@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}{{ pipeline.title }} — Запуск отчета{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+  <div>
+    <div class="text-muted small"><a href="/">← Вернуться в каталог отчетов</a></div>
+    <h2 class="mb-0">{{ pipeline.title }}</h2>
+    {% if pipeline.description %}
+    <div class="text-muted">{{ pipeline.description }}</div>
+    {% endif %}
+  </div>
+  {% if user.has_perm('pipeline:manage') %}
+  <a href="/admin/pipelines/{{ pipeline.id }}" class="btn btn-outline-secondary">Настроить пайплайн</a>
+  {% endif %}
+</div>
+
+<div class="row row-cards">
+  <!-- Левая колонка: форма параметров запуска -->
+  <div class="col-md-5">
+    <form class="card" method="post" action="/pipelines/{{ pipeline.id }}/run" enctype="multipart/form-data">
+      <div class="card-header">
+        <h3 class="card-title">
+          Параметры запуска
+          {% if version %}<span class="badge bg-blue-lt ms-2">v{{ version.version_num }}</span>{% endif %}
+        </h3>
+      </div>
+
+      <div class="card-body">
+        {% if not version %}
+          <div class="alert alert-danger">У этого пайплайна не задана активная версия.</div>
+        {% else %}
+          {% for grp in param_groups %}
+          <div class="mb-3 p-3 border rounded bg-light">
+            <div class="fw-bold small text-muted mb-2">
+              {% if grp.step_order %}Шаг #{{ grp.step_order }}: {% endif %}{{ grp.step_title }}
+            </div>
+            {% for fld in grp.fields %}
+            <div class="mb-2">
+              <label class="form-label small mb-1">
+                {{ fld.label }}
+                {% if fld.required %}<span class="text-danger">*</span>{% endif %}
+              </label>
+              <input type="{{ 'date' if fld.type == 'date' else ('number' if fld.type == 'number' else 'text') }}"
+                     name="param_{{ fld.field_key }}"
+                     class="form-control form-control-sm"
+                     {% if fld.required %}required{% endif %}>
+            </div>
+            {% endfor %}
+          </div>
+          {% endfor %}
+
+          {% for fstep in file_steps %}
+          <div class="mb-3 p-3 border rounded bg-light">
+            <label class="form-label fw-bold">
+              Шаг #{{ fstep.step_order }}: {{ fstep.title }} <span class="text-danger">*</span>
+            </label>
+            <input type="file" name="file_step_{{ fstep.step_order }}" class="form-control" required>
+            <div class="text-muted small mt-1">Допустимые форматы: {{ fstep.allowed_ext }}</div>
+
+            {% if fstep.fields %}
+            <div class="mt-2 small">
+              <span class="text-muted">Ожидаемые колонки:</span>
+              <div class="d-flex flex-wrap gap-1 mt-1">
+                {% for fld in fstep.fields %}
+                <span class="badge {{ 'bg-blue-lt' if fld.required else 'bg-secondary-lt' }}" title="{{ fld.desc or '' }}">
+                  {{ fld.source_name or fld.name }}{% if fld.col_idx %} [#{{ fld.col_idx }}]{% endif %} ({{ fld.type }}){% if fld.required %}*{% endif %}
+                </span>
+                {% endfor %}
+              </div>
+            </div>
+            {% endif %}
+          </div>
+          {% endfor %}
+
+          {% if not param_groups and not file_steps %}
+          <div class="text-muted">Этот отчет не требует ввода параметров — нажмите кнопку ниже для запуска.</div>
+          {% endif %}
+        {% endif %}
+      </div>
+
+      {% if version and user.has_perm('pipeline:run') %}
+      <div class="card-footer text-end">
+        <button type="submit" class="btn btn-success w-100">Запустить формирование отчета</button>
+      </div>
+      {% endif %}
+    </form>
+  </div>
+
+  <!-- Правая колонка: история запусков и скачивание -->
+  <div class="col-md-7">
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">История запусков</h3>
+      </div>
+      {% include "pipelines/_pipeline_runs_table.html" %}
+    </div>
+  </div>
+</div>
+{% endblock %}

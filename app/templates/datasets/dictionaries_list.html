@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+{% from "folders/_tree.html" import render_folder_tree %}
+{% block title %}Справочники{% endblock %}
+
+{% block content %}
+<div class="row row-cards">
+  <!-- Левая панель: дерево каталогов справочников -->
+  <div class="col-md-4 col-lg-3">
+    <div class="card">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <h3 class="card-title">Каталог</h3>
+        {% if user.has_perm('folder:manage') %}
+        <a href="/admin/folders?scope=dictionaries" class="btn btn-sm btn-outline-primary">Настроить</a>
+        {% endif %}
+      </div>
+      <div class="card-body">
+        <div class="mb-2">
+          <a href="/dictionaries"
+             class="d-block py-1 px-2 rounded text-reset text-decoration-none {{ 'bg-primary-lt fw-bold' if not selected_folder_id else '' }}">
+            Все справочники
+          </a>
+        </div>
+        {% if tree %}
+          {{ render_folder_tree(tree, link_prefix="/dictionaries?folder_id=", link_suffix="", htmx_target=None, selected_id=selected_folder_id) }}
+        {% else %}
+          <div class="text-muted small mt-2">Папки справочников не созданы</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Правая часть: создание и таблица справочников -->
+  <div class="col-md-8 col-lg-9" x-data="{ showCreate: {{ 'true' if not dictionaries else 'false' }} }">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h2 class="mb-0">Справочники портала ({{ dictionaries | length }})</h2>
+      {% if user.has_perm('dict:manage') %}
+      <button type="button" class="btn btn-primary" @click="showCreate = !showCreate">
+        <span x-text="showCreate ? 'Скрыть форму' : '+ Новый справочник'"></span>
+      </button>
+      {% endif %}
+    </div>
+     {% if user.has_perm('dict:manage') %}
+    <form x-show="showCreate" x-cloak class="card mb-4" method="post" action="/dictionaries/create" enctype="multipart/form-data"
+          x-data="{
+            mode: 'file',
+            headers: ['code', 'name'],
+            rows: [['', ''], ['', '']],
+            addCol() {
+              this.headers.push('col_' + (this.headers.length + 1));
+              this.rows.forEach(r => r.push(''));
+            },
+            removeCol(idx) {
+              if (this.headers.length <= 1) return;
+              this.headers.splice(idx, 1);
+              this.rows.forEach(r => r.splice(idx, 1));
+            },
+            addRow() {
+              this.rows.push(Array(this.headers.length).fill(''));
+            },
+            removeRow(idx) {
+              if (this.rows.length <= 1) return;
+              this.rows.splice(idx, 1);
+            }
+          }"
+          @submit="$refs.gridJson.value = JSON.stringify({ headers: headers, rows: rows })">
+
+      <div class="card-header"><h3 class="card-title">Новый справочник</h3></div>
+      <div class="card-body">
+        <div class="row g-2 mb-3">
+          <div class="col-md-4">
+            <label class="form-label required">Код <small class="text-muted">(латиницей)</small></label>
+            <input type="text" name="code" class="form-control" placeholder="dict_branches" required>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label required">Название</label>
+            <input type="text" name="title" class="form-control" placeholder="Справочник филиалов" required>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Папка каталога</label>
+            <select name="folder_id" class="form-select">
+              <option value="">— Без папки —</option>
+              {% for opt_id, opt_label in folder_options %}
+              <option value="{{ opt_id }}" {% if selected_folder_id == opt_id %}selected{% endif %}>{{ opt_label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label">Описание</label>
+          <input type="text" name="description" class="form-control">
+        </div>
+
+        <input type="hidden" name="mode" :value="mode">
+        <input type="hidden" name="grid_json" x-ref="gridJson">
+
+        <div class="btn-group w-100 mb-3" role="group">
+          <button type="button" class="btn" :class="mode === 'file' ? 'btn-primary' : 'btn-outline-secondary'" @click="mode = 'file'">
+            Загрузить из файла
+          </button>
+          <button type="button" class="btn" :class="mode === 'manual' ? 'btn-primary' : 'btn-outline-secondary'" @click="mode = 'manual'">
+            Создать вручную
+          </button>
+        </div>
+
+        <div x-show="mode === 'file'">
+          <div class="mb-3">
+            <label class="form-label">Файл (.xlsx или .csv)</label>
+            <input type="file" name="file" accept=".xlsx,.xls,.csv" class="form-control" :required="mode === 'file'">
+          </div>
+        </div>
+
+        <div x-show="mode === 'manual'" style="display: none;">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <span class="small fw-medium">Таблица данных:</span>
+            <div class="btn-list">
+              <button type="button" @click="addCol()" class="btn btn-sm btn-outline-primary">+ Столбец</button>
+              <button type="button" @click="addRow()" class="btn btn-sm btn-outline-secondary">+ Строка</button>
+            </div>
+          </div>
+          <div class="table-responsive border rounded mb-3" style="max-height: 280px;">
+            <table class="table table-sm table-bordered mb-0">
+              <thead class="bg-light">
+                <tr>
+                  <template x-for="(h, cIdx) in headers" :key="cIdx">
+                    <th style="min-width: 110px;">
+                      <div class="d-flex gap-1">
+                        <input type="text" x-model="headers[cIdx]" class="form-control form-control-sm fw-bold" placeholder="колонка">
+                        <button type="button" @click="removeCol(cIdx)" class="btn btn-sm btn-ghost-danger px-1" title="Удалить столбец">×</button>
+                      </div>
+                    </th>
+                  </template>
+                  <th style="width: 32px;"></th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-for="(row, rIdx) in rows" :key="rIdx">
+                  <tr>
+                    <template x-for="(cell, cIdx) in row" :key="cIdx">
+                      <td class="p-1">
+                        <input type="text" x-model="rows[rIdx][cIdx]" class="form-control form-control-sm">
+                      </td>
+                    </template>
+                    <td class="p-1 text-center">
+                      <button type="button" @click="removeRow(rIdx)" class="btn btn-sm btn-ghost-danger px-1" title="Удалить строку">×</button>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="mb-2">
+          <label class="form-label">Комментарий к версии v1</label>
+          <input type="text" name="comment" value="Первоначальная загрузка" class="form-control form-control-sm">
+        </div>
+      </div>
+      <div class="card-footer text-end">
+        <button type="submit" class="btn btn-primary">Создать справочник</button>
+      </div>
+    </form>
+    {% endif %}
+
+    <!-- Таблица справочников -->
+    <div class="card">
+      <div class="table-responsive">
+        <table class="table table-vcenter card-table">
+          <thead>
+            <tr>
+              <th>Название / Код</th>
+              <th>Папка</th>
+              <th>Версия</th>
+              <th>Строк</th>
+              <th class="text-end">Действия</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for d in dictionaries %}
+            <tr>
+              <td>
+                <a href="/dictionaries/{{ d.id }}" class="fw-bold text-reset">{{ d.title }}</a>
+                <div><code>{{ d.code }}</code></div>
+                {% if d.description %}
+                <div class="text-muted small">{{ d.description }}</div>
+                {% endif %}
+              </td>
+              <td class="text-muted small">{{ d.folder.name if d.folder else '—' }}</td>
+              <td>
+                {% if d.active_version %}
+                  <span class="badge bg-blue-lt">v{{ d.active_version.version_num }}</span>
+                {% else %}
+                  <span class="text-muted">—</span>
+                {% endif %}
+              </td>
+              <td>{{ d.active_version.row_count if d.active_version else 0 }}</td>
+              <td class="text-end">
+                <div class="btn-list justify-content-end flex-nowrap">
+                  <a href="/dictionaries/{{ d.id }}" class="btn btn-sm btn-outline-primary">Открыть</a>
+                  {% if d.active_version %}
+                  <a href="/dictionaries/{{ d.id }}/versions/{{ d.active_version.id }}/export" class="btn btn-sm btn-outline-secondary">
+                    Скачать .xlsx
+                  </a>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+            {% else %}
+            <tr>
+              <td colspan="5" class="text-center text-muted py-4">Справочники еще не созданы</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

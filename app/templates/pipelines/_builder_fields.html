@@ -1,0 +1,299 @@
+<!-- Блок шагов пайплайна -->
+<div class="border rounded p-3 bg-light mb-3">
+  <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-1">
+    <span class="fw-bold">Шаги выполнения (по порядку)</span>
+    <div class="btn-list">
+      <button type="button" @click="addStep('dataset')" class="btn btn-sm btn-outline-primary">+ Датасет</button>
+      <button type="button" @click="addStep('sql')" class="btn btn-sm btn-outline-success">+ SQL-шаг</button>
+      <button type="button" @click="addStep('python')" class="btn btn-sm btn-outline-secondary">+ Python-шаг</button>
+      <button type="button" @click="addStep('datamart_write')" class="btn btn-sm btn-outline-purple">+ Витрина</button>
+    </div>
+  </div>
+
+  <template x-for="(step, sIdx) in steps" :key="sIdx">
+    <div class="card mb-3">
+      <div class="card-header py-2 px-3 bg-white d-flex justify-content-between align-items-center">
+        <div class="d-flex align-items-center gap-2">
+          <span class="badge bg-blue-lt" x-text="'Шаг #' + (sIdx + 1)"></span>
+          <select x-model="step.step_type" class="form-select form-select-sm" style="width: auto;">
+            {% for val, label in step_types.items() %}
+            <option value="{{ val }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="btn-list">
+          <button type="button" @click="moveUp(sIdx)" class="btn btn-sm btn-ghost-secondary px-1">↑</button>
+          <button type="button" @click="moveDown(sIdx)" class="btn btn-sm btn-ghost-secondary px-1">↓</button>
+          <button type="button" @click="removeStep(sIdx)" class="btn btn-sm btn-ghost-danger px-1">×</button>
+        </div>
+      </div>
+
+      <div class="card-body py-2 px-3">
+        <div class="row g-2 mb-2">
+          <div class="col-md-4">
+            <label class="form-label small mb-1">Алиас таблицы в <code>run_{id}</code></label>
+            <input type="text" x-model="step.alias" class="form-control form-control-sm font-monospace" placeholder="t_payments" required>
+          </div>
+
+          <!-- Поиск датасета с автодополнением и бейджем типа -->
+          <div class="col-md-8" x-show="step.step_type === 'dataset'"
+               x-data="{ open: false, search: '' }"
+               x-init="search = getDatasetLabel(step.dataset_id)"
+               x-effect="if (!open) search = getDatasetLabel(step.dataset_id)"
+               @click.outside="open = false">
+            <label class="form-label small mb-1">Датасет (БД / Справочник / Файл)</label>
+            <div class="position-relative">
+              <input type="text"
+                     class="form-control form-control-sm"
+                     placeholder="Начните вводить название, код или тип..."
+                     x-model="search"
+                     @focus="open = true; if (step.dataset_id) search = ''"
+                     @input="open = true; step.dataset_id = ''"
+                     @blur="setTimeout(() => { open = false; search = getDatasetLabel(step.dataset_id); }, 180)">
+
+              <div x-show="open" x-cloak
+                   class="dropdown-menu show w-100 shadow-sm mt-1"
+                   style="max-height: 240px; overflow-y: auto; z-index: 1050;">
+                <template x-for="ds in allDatasets.filter(d => !search || (d.title + ' ' + d.code + ' ' + d.kindLabel).toLowerCase().includes(search.toLowerCase()))" :key="ds.id">
+                  <a href="#" class="dropdown-item d-flex justify-content-between align-items-center py-1 px-2"
+                     @mousedown.prevent="step.dataset_id = ds.id; search = getDatasetLabel(ds.id); open = false; onDatasetChange(step)">
+                    <div>
+                      <span class="badge me-1"
+                            :class="{
+                              'bg-blue-lt': ds.kind === 'db_query',
+                              'bg-green-lt': ds.kind === 'dictionary',
+                              'bg-orange-lt': ds.kind === 'file_upload',
+                              'bg-purple-lt': ds.kind === 'python'
+                            }"
+                            x-text="ds.kindLabel"></span>
+                      <span class="fw-medium" x-text="ds.title"></span>
+                    </div>
+                    <code class="small text-muted ms-2" x-text="ds.code"></code>
+                  </a>
+                </template>
+                <div x-show="allDatasets.filter(d => !search || (d.title + ' ' + d.code + ' ' + d.kindLabel).toLowerCase().includes(search.toLowerCase())).length === 0"
+                     class="dropdown-item text-muted small disabled">
+                  Ничего не найдено
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="col-md-8" x-show="step.step_type === 'python'" style="display: none;">
+            <label class="form-label small mb-1">Имя Python-обработчика</label>
+            <div class="col-md-8" x-show="step.step_type === 'python'" style="display: none;">
+              <label class="form-label small mb-1">Python-обработчик (<code>app/modules/pipelines/handlers/</code>)</label>
+              <select x-model="step.handler_name" class="form-select form-select-sm font-monospace">
+                <option value="">— Выберите зарегистрированный обработчик —</option>
+                {% for h_name in python_handlers %}
+                <option value="{{ h_name }}">{{ h_name }}</option>
+                {% endfor %}
+                <template x-if="step.handler_name && !{{ python_handlers | tojson }}.includes(step.handler_name)">
+                  <option :value="step.handler_name" x-text="step.handler_name + ' (не найден в коде)'"></option>
+                </template>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="mb-2" x-show="step.step_type === 'sql'" style="display: none;">
+          <label class="form-label small mb-1">SQL-запрос в PostgreSQL</label>
+          <textarea x-model="step.sql_text" rows="3" class="form-control form-control-sm font-monospace"
+                    placeholder="SELECT a.*, b.name FROM t_main a LEFT JOIN t_dict b ON a.code = b.code"></textarea>
+        </div>
+        <!-- Настройки шага записи в витрину (datamart_write) -->
+        <div class="border rounded p-2 bg-light mb-2" x-show="step.step_type === 'datamart_write'" style="display: none;">
+          <div class="row g-2 mb-2">
+            <div class="col-md-4">
+              <label class="form-label small mb-1">Таблица-источник из <code>run_{id}</code></label>
+              <input type="text" x-model="step.dm_source_alias" placeholder="t_main" class="form-control form-control-sm font-monospace">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small mb-1">Таблица в схеме <code>datamarts</code></label>
+              <input type="text" x-model="step.dm_target_table" placeholder="monthly_registry" class="form-control form-control-sm font-monospace">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small mb-1">Режим записи</label>
+              <select x-model="step.dm_write_mode" class="form-select form-select-sm">
+                {% for val, label in datamart_modes.items() %}
+                <option value="{{ val }}">{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+
+          <!-- Поля для режима перезаписи среза -->
+          <div x-show="step.dm_write_mode === 'replace_slice'" class="row g-2 mb-2">
+            <div class="col-md-6">
+              <label class="form-label small mb-1">Колонка среза в витрине</label>
+              <input type="text" x-model="step.dm_slice_column" placeholder="report_month" class="form-control form-control-sm font-monospace">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small mb-1">Bind-параметр значения (<code>:param</code>)</label>
+              <input type="text" x-model="step.dm_slice_param" placeholder="report_month" class="form-control form-control-sm font-monospace">
+            </div>
+          </div>
+
+          <div>
+            <label class="form-label small mb-1">Колонки для индексации в PostgreSQL <small class="text-muted">(через запятую)</small></label>
+            <input type="text" x-model="step.dm_index_columns" placeholder="report_month, snils, polis, fio" class="form-control form-control-sm font-monospace">
+          </div>
+        </div>
+           <!-- Входные bind-переменные и привязки конкретного шага -->
+        <div class="border-top pt-2 mt-2">
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <span class="small fw-medium text-muted">Входные bind-переменные шага:</span>
+            <button type="button" @click="addInput(sIdx)" class="btn btn-sm btn-ghost-primary py-0 px-2">+ Переменная</button>
+          </div>
+
+          <template x-for="(b, bIdx) in step.inputs" :key="bIdx">
+            <div class="border rounded p-2 mb-2 bg-light">
+              <div class="row g-1 align-items-center mb-1">
+                <div class="col-md-4">
+                  <input type="text" x-model="b.param_name" placeholder=":переменная (inn / date_from)" class="form-control form-control-sm font-monospace">
+                </div>
+                <div class="col-md-7">
+                  <select x-model="b.source_mode" class="form-select form-select-sm">
+                    {% for val, label in binding_modes.items() %}
+                    <option value="{{ val }}">{{ label }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <div class="col-md-1 text-end">
+                  <button type="button" @click="removeInput(sIdx, bIdx)" class="btn btn-sm btn-ghost-danger px-1">×</button>
+                </div>
+              </div>
+
+              <!-- Режим 1: Ввод пользователем -->
+              <div x-show="b.source_mode === 'manual'" class="row g-1">
+                <div class="col-md-7">
+                  <input type="text" x-model="b.label" placeholder="Подпись на форме (Дата с)" class="form-control form-control-sm">
+                </div>
+                <div class="col-md-5">
+                  <select x-model="b.param_type" class="form-select form-select-sm">
+                    {% for val, label in param_types.items() %}
+                    <option value="{{ val }}">{{ label }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </div>
+
+              <!-- Режим 2: Совпадает с параметром предыдущего шага -->
+              <div x-show="b.source_mode === 'from_step_param'" style="display: none;" class="row g-1">
+                <div class="col-md-5">
+                  <input type="number" x-model="b.ref_step_order" min="1" placeholder="№ шага (напр. 1)" class="form-control form-control-sm">
+                </div>
+                <div class="col-md-7">
+                  <input type="text" x-model="b.ref_param_name" placeholder="Имя параметра в том шаге" class="form-control form-control-sm font-monospace">
+                </div>
+              </div>
+
+              <!-- Режим 3: Построчно из таблицы предыдущего шага -->
+              <div x-show="b.source_mode === 'from_step_rows'" style="display: none;" class="row g-1">
+                <div class="col-md-6">
+                  <input type="text" x-model="b.ref_table_alias" placeholder="Алиас таблицы (t_file)" class="form-control form-control-sm font-monospace">
+                </div>
+                <div class="col-md-6">
+                  <input type="text" x-model="b.ref_column_name" placeholder="Имя колонки (inn)" class="form-control form-control-sm font-monospace">
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- Настройки построчного прогона -->
+          <div x-show="hasRowInputs(step)" style="display: none;" class="p-2 border rounded bg-white mt-1">
+            <div class="row g-2 align-items-center">
+              <div class="col-md-6">
+                <label class="form-label small mb-0">Ведущая таблица строк:</label>
+                <input type="text" x-model="step.row_source_alias" placeholder="t_file" class="form-control form-control-sm font-monospace">
+              </div>
+              <div class="col-md-6 pt-3">
+                <label class="form-check mb-0">
+                  <input type="checkbox" x-model="step.row_deduplicate" class="form-check-input">
+                  <span class="form-check-label small">Убирать дубликаты (сохраняя порядок)</span>
+                </label>
+              </div>
+              <div x-show="hasRowInputs(step)" style="display: none;" class="p-2 border rounded bg-white mt-1">
+                <div class="row g-2 align-items-center">
+                  <div class="col-md-4">
+                    <label class="form-label small mb-0">Ведущая таблица строк:</label>
+                    <input type="text" x-model="step.row_source_alias" placeholder="t_alive" class="form-control form-control-sm font-monospace">
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label small mb-0">Размер пакета (1–999):</label>
+                    <input type="number" x-model="step.row_batch_size" min="1" max="999" class="form-control form-control-sm" title="1 = построчно, 999 = пакетом в IN (:param)">
+                  </div>
+                  <div class="col-md-5 pt-3">
+                    <label class="form-check mb-0">
+                      <input type="checkbox" x-model="step.row_deduplicate" class="form-check-input">
+                      <span class="form-check-label small">Убирать дубликаты</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+
+<!-- Блок правил финального экспорта -->
+<div class="border rounded p-3 bg-light mb-3">
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <span class="fw-bold">Финальная выгрузка (файлы и листы Excel)</span>
+    <button type="button" @click="addExport()" class="btn btn-sm btn-outline-primary">+ Правило выгрузки</button>
+  </div>
+
+  <template x-for="(exp, eIdx) in exports" :key="eIdx">
+    <div class="border rounded p-2 mb-2 bg-white">
+      <div class="row g-1 align-items-center">
+        <div class="col-md-3">
+          <input type="text" x-model="exp.source_alias" placeholder="Алиас таблицы" class="form-control form-control-sm font-monospace">
+        </div>
+        <div class="col-md-3">
+          <select x-model="exp.file_format" class="form-select form-select-sm">
+            {% for val, label in export_formats.items() %}
+            <option value="{{ val }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-3">
+          <input type="text" x-model="exp.filename_template" placeholder="Имя файла ({report_month})" class="form-control form-control-sm">
+        </div>
+        <div class="col-md-2" x-show="exp.file_format === 'xlsx'">
+          <input type="text" x-model="exp.sheet_name" placeholder="Лист Excel" class="form-control form-control-sm">
+        </div>
+        <div class="col-md-2" x-show="exp.file_format === 'csv'" style="display: none;">
+          <select x-model="exp.csv_delimiter" class="form-select form-select-sm" title="Разделитель CSV">
+            <option value=";">Разделитель: ;</option>
+            <option value=",">Разделитель: ,</option>
+            <option value="\t">Разделитель: Tab</option>
+            <option value="|">Разделитель: |</option>
+          </select>
+        </div>
+        <div class="col-md-2" x-show="exp.file_format === 'parquet'" style="display: none;"></div>
+        <div class="col-md-1 text-end">
+          <button type="button" @click="removeExport(eIdx)" class="btn btn-sm btn-ghost-danger px-1">×</button>
+        </div>
+      </div>
+
+      <!-- Дополнительная строка для CSV: нарезка на файлы по N строк -->
+      <div x-show="exp.file_format === 'csv'" style="display: none;" class="row g-2 mt-1 pt-1 border-top align-items-center">
+        <div class="col-auto">
+          <span class="small text-muted">Разбивать на файлы по (строк):</span>
+        </div>
+        <div class="col-md-3">
+          <input type="number" x-model="exp.max_rows_per_file" min="1000" step="1000" placeholder="500000 (пусто = 1 файл)" class="form-control form-control-sm">
+        </div>
+        <div class="col">
+          <span class="small text-muted">Если строк больше лимита, сформируются файлы <code>_part1.csv</code>, <code>_part2.csv</code>... в архиве <code>.zip</code>.</span>
+        </div>
+      </div>
+    </div>
+  </template>
+  <div x-show="exports.length === 0" class="text-muted small">
+    Если правила не заданы, автоматически выгрузится таблица последнего шага в Excel.
+  </div>
+</div>

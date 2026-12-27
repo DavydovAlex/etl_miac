@@ -1,0 +1,273 @@
+{% extends "base.html" %}
+{% block title %}Пользователи и роли{% endblock %}
+
+{% block content %}
+<div class="row row-cards mb-4">
+  <!-- Карточка 1: Добавить пользователя -->
+  <div class="col-lg-6">
+    <form method="post" action="/admin/users/create" class="card h-100">
+      <div class="card-header">
+        <h3 class="card-title">Добавить пользователя</h3>
+      </div>
+      <div class="card-body">
+        <div class="mb-3">
+          <label class="form-label required">Логин</label>
+          <input type="text" name="username" class="form-control" required minlength="3">
+        </div>
+        <div class="mb-3">
+          <label class="form-label required">ФИО</label>
+          <input type="text" name="full_name" class="form-control" required>
+        </div>
+        <div class="mb-3">
+          <label class="form-label required">Пароль</label>
+          <input type="password" name="password" class="form-control" required minlength="6">
+        </div>
+        <div class="mb-2">
+          <label class="form-label">Роли</label>
+          <div class="d-flex flex-wrap gap-3">
+            {% for role in roles %}
+            <label class="form-check">
+              <input class="form-check-input" type="checkbox" name="role_ids" value="{{ role.id }}">
+              <span class="form-check-label">{{ role.name }} <span class="text-muted">({{ role.code }})</span></span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+      <div class="card-footer text-end">
+        <button type="submit" class="btn btn-primary">Создать</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Карточка 2: Добавить роль -->
+  <div class="col-lg-6">
+    <form method="post" action="/admin/users/roles/create" class="card h-100">
+      <div class="card-header">
+        <h3 class="card-title">Добавить роль</h3>
+      </div>
+      <div class="card-body">
+        <div class="row g-3 mb-3">
+          <div class="col-sm-5">
+            <label class="form-label required">Код (латиницей)</label>
+            <input type="text" name="code" class="form-control" placeholder="analyst" required>
+          </div>
+          <div class="col-sm-7">
+            <label class="form-label required">Название</label>
+            <input type="text" name="name" class="form-control" placeholder="Аналитик" required>
+          </div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label">Описание</label>
+          <input type="text" name="description" class="form-control">
+        </div>
+        <div>
+          <label class="form-label">Начальные права роли</label>
+          <div class="border rounded p-2" style="max-height: 175px; overflow-y: auto;">
+            {% for group_name, perms in grouped_permissions.items() %}
+            <div class="mb-2">
+              <div class="fw-bold text-muted small text-uppercase mb-1">{{ group_name }}</div>
+              {% for perm in perms %}
+              <label class="form-check form-check-sm mb-1">
+                <input class="form-check-input" type="checkbox" name="permission_ids" value="{{ perm.id }}">
+                <span class="form-check-label">{{ perm.name }}</span>
+              </label>
+              {% endfor %}
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+      <div class="card-footer text-end">
+        <button type="submit" class="btn btn-primary">Добавить роль</button>
+      </div>
+    </form>
+  </div>
+</div>
+<div class="card mb-4">
+  <div class="card-header">
+    <h3 class="card-title">Пользователи ({{ users | length }})</h3>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead>
+        <tr>
+          <th>Логин / ФИО</th>
+          <th>Назначенные роли</th>
+          <th>Статус</th>
+          <th class="text-end">Действия</th>
+        </tr>
+      </thead>
+      {% for u in users %}
+      <tbody x-data="{ editOpen: false }">
+        <tr>
+          <td>
+            <div class="fw-bold">{{ u.username }}</div>
+            <div class="text-muted small">{{ u.full_name }}</div>
+          </td>
+          <td>
+            {% for r in u.roles %}
+              <span class="badge bg-blue-lt me-1">{{ r.name }}</span>
+            {% else %}
+              <span class="text-muted small">Без ролей</span>
+            {% endfor %}
+          </td>
+          <td>
+            {% if u.is_active %}
+              <span class="badge bg-green-lt">Активен</span>
+            {% else %}
+              <span class="badge bg-red-lt">Заблокирован</span>
+            {% endif %}
+          </td>
+          <td class="text-end">
+            <div class="btn-list justify-content-end">
+              <button type="button" class="btn btn-sm btn-outline-primary" @click="editOpen = !editOpen">
+                Изменить
+              </button>
+              {% if u.id != user.id %}
+              <form method="post" action="/admin/users/{{ u.id }}/toggle-active" class="d-inline">
+                <button type="submit" class="btn btn-sm btn-outline-warning">
+                  {{ "Заблокировать" if u.is_active else "Разблокировать" }}
+                </button>
+              </form>
+              <form method="post" action="/admin/users/{{ u.id }}/delete" class="d-inline"
+                    onsubmit="return confirm('Удалить пользователя {{ u.username }}?')">
+                <button type="submit" class="btn btn-sm btn-outline-danger">Удалить</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        <tr x-show="editOpen" x-cloak class="bg-light">
+          <td colspan="4">
+            <form method="post" action="/admin/users/{{ u.id }}/update" class="p-2">
+              <div class="row g-3 align-items-end mb-2">
+                <div class="col-md-4">
+                  <label class="form-label">ФИО</label>
+                  <input type="text" name="full_name" class="form-control form-control-sm" value="{{ u.full_name }}" required>
+                </div>
+                <div class="col-md-4">
+                  <label class="form-label">Новый пароль</label>
+                  <input type="password" name="new_password" class="form-control form-control-sm" placeholder="Оставьте пустым, чтобы не менять">
+                </div>
+                <div class="col-md-4 text-end">
+                  <button type="submit" class="btn btn-sm btn-primary">Сохранить</button>
+                  <button type="button" class="btn btn-sm btn-ghost-secondary" @click="editOpen = false">Отмена</button>
+                </div>
+              </div>
+              <div>
+                <span class="form-label d-inline-block me-2">Роли пользователя:</span>
+                {% set user_role_ids = u.roles | map(attribute='id') | list %}
+                {% for role in roles %}
+                <label class="form-check form-check-inline">
+                  <input class="form-check-input" type="checkbox" name="role_ids" value="{{ role.id }}"
+                         {% if role.id in user_role_ids %}checked{% endif %}>
+                  <span class="form-check-label">{{ role.name }} ({{ role.code }})</span>
+                </label>
+                {% endfor %}
+              </div>
+            </form>
+          </td>
+        </tr>
+      </tbody>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+<div class="card">
+  <div class="card-header">
+    <h3 class="card-title">Роли в системе</h3>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead>
+        <tr>
+          <th>Код</th>
+          <th>Название</th>
+          <th>Описание</th>
+          <th>Права доступа</th>
+          <th class="text-end">Действия</th>
+        </tr>
+      </thead>
+      {% for r in roles %}
+      <tbody x-data="{ roleEditOpen: false }">
+        <tr>
+          <td><code>{{ r.code }}</code></td>
+          <td class="fw-bold">{{ r.name }}</td>
+          <td class="text-muted">{{ r.description or "—" }}</td>
+          <td>
+            {% if r.code == 'admin' %}
+              <span class="badge bg-purple-lt">Полный доступ (все права)</span>
+            {% else %}
+              <span class="badge bg-azure-lt">Права: {{ r.permissions | length }}</span>
+            {% endif %}
+          </td>
+          <td class="text-end">
+            <div class="btn-list justify-content-end">
+              <button type="button" class="btn btn-sm btn-outline-primary" @click="roleEditOpen = !roleEditOpen">
+                Настроить права
+              </button>
+              {% if r.code in system_roles %}
+                <span class="badge bg-secondary-lt align-self-center ms-1">Системная</span>
+              {% else %}
+                <form method="post" action="/admin/users/roles/{{ r.id }}/delete" class="d-inline"
+                      onsubmit="return confirm('Удалить роль {{ r.name }}?')">
+                  <button type="submit" class="btn btn-sm btn-outline-danger">Удалить</button>
+                </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        <tr x-show="roleEditOpen" x-cloak class="bg-light">
+          <td colspan="5">
+            <form method="post" action="/admin/users/roles/{{ r.id }}/update" class="p-3">
+              <div class="row g-3 mb-3">
+                <div class="col-md-4">
+                  <label class="form-label">Название роли</label>
+                  <input type="text" name="name" class="form-control form-control-sm" value="{{ r.name }}" required>
+                </div>
+                <div class="col-md-8">
+                  <label class="form-label">Описание</label>
+                  <input type="text" name="description" class="form-control form-control-sm" value="{{ r.description or '' }}">
+                </div>
+              </div>
+
+              {% if r.code == 'admin' %}
+                <div class="alert alert-info py-2 mb-3">
+                  Роль <strong>admin</strong> автоматически обладает всеми правами в системе.
+                </div>
+              {% else %}
+                {% set role_perm_ids = r.permissions | map(attribute='id') | list %}
+                <div class="row g-3 mb-3">
+                  {% for group_name, perms in grouped_permissions.items() %}
+                  <div class="col-md-4">
+                    <div class="card card-sm h-100">
+                      <div class="card-body p-2">
+                        <div class="fw-bold text-muted small text-uppercase mb-2">{{ group_name }}</div>
+                        {% for perm in perms %}
+                        <label class="form-check mb-1">
+                          <input class="form-check-input" type="checkbox" name="permission_ids" value="{{ perm.id }}"
+                                 {% if perm.id in role_perm_ids %}checked{% endif %}>
+                          <span class="form-check-label small">{{ perm.name }}</span>
+                        </label>
+                        {% endfor %}
+                      </div>
+                    </div>
+                  </div>
+                  {% endfor %}
+                </div>
+              {% endif %}
+
+              <div class="text-end">
+                <button type="submit" class="btn btn-sm btn-primary">Сохранить настройки роли</button>
+                <button type="button" class="btn btn-sm btn-ghost-secondary" @click="roleEditOpen = false">Отмена</button>
+              </div>
+            </form>
+          </td>
+        </tr>
+      </tbody>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+{% endblock %}
