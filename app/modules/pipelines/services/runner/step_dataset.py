@@ -3,7 +3,6 @@ from pathlib import Path
 from typing import Any
 
 import polars as pl
-import psycopg
 
 from app.core.config import settings
 from app.modules.datasets.connectors import open_oracle_connection, open_postgres_connection
@@ -11,42 +10,46 @@ from app.modules.datasets.enums import DatasetKind, DbType
 from app.modules.datasets.models import Dataset, DatasetVersion
 from app.modules.pipelines.enums import BindingSourceMode
 from app.modules.pipelines.models import PipelineStep
+from app.modules.pipelines.services.runner.context import RunContext
 from app.modules.pipelines.services.runner.params import (
+    expand_in_clause_batch,
     extract_bind_params,
     fetch_driver_rows,
-    resolve_step_scalar_params,
-    expand_in_clause_batch,
+    to_pg_named_sql,
 )
-from app.modules.pipelines.services.runner.pg_storage import sanitize_col, stream_rows_to_pg_copy
+from app.modules.pipelines.services.runner.pg_storage import sanitize_col
 from app.modules.pipelines.services.runner.step_python import execute_python_handler
 
+
 def _execute_db_query(
-    pg_conn: psycopg.Connection,
-    schema_name: str,
+    ctx: RunContext,
     step: PipelineStep,
     dataset: Dataset,
     version: DatasetVersion,
-    params_values: dict[str, Any],
 ) -> int:
     if not version.connection or not version.sql_text:
         raise ValueError(f"У датасета '{dataset.title}' не задано подключение или SQL-запрос")
 
-    scalar_params = resolve_step_scalar_params(step, version, params_values)
-    row_inputs = [inp for inp in step.inputs if inp.source_mode == BindingSourceMode.FROM_STEP_ROWS]
-    chunk_size = version.chunk_size or 50000
-    is_oracle = version.connection.db_type == DbType.ORACLE
-    sql_to_exec = version.sql_text if is_oracle else re.sub(r"(?<!:):([a-zA-Z_][a-zA-Z0-9_]*)", r"%(\1)s", version.sql_text)
-
     if version.connection.db_type not in (DbType.ORACLE, DbType.POSTGRES):
         raise ValueError(f"Неподдерживаемый тип БД: {version.connection.db_type}")
 
-    conn_ctx = open_oracle_connection(version.connection) if is_oracle else open_postgres_connection(version.connection)
+    scalar_params = ctx.resolve_params(step, version)
+    row_inputs = [inp for inp in step.inputs if inp.source_mode == BindingSourceMode.FROM_STEP_ROWS]
+    chunk_size = version.chunk_size or 50000
+    is_oracle = version.connection.db_type == DbType.ORACLE
+    sql_to_exec = version.sql_text if is_oracle else to_pg_named_sql(version.sql_text)
+
+    conn_ctx = (
+        open_oracle_connection(version.connection)
+        if is_oracle
+        else open_postgres_connection(version.connection)
+    )
 
     if row_inputs:
-        _, driver_rows = fetch_driver_rows(pg_conn, schema_name, step, row_inputs)
+        _, driver_rows = fetch_driver_rows(ctx.pg_conn, ctx.schema_name, step, row_inputs)
         if not driver_rows:
             empty_cols = [c.field_name for c in version.columns] or ["result"]
-            return stream_rows_to_pg_copy(pg_conn, schema_name, step.alias, empty_cols, [], version.columns)
+            return ctx.copy_rows(step.alias, empty_cols, [], version.columns)
 
         driver_cfg = (step.config or {}).get("row_driver") or {}
         raw_batch_size = int(driver_cfg.get("batch_size") or 1)
@@ -63,7 +66,7 @@ def _execute_db_query(
                 nonlocal cols
                 if use_in_batch:
                     for offset in range(0, len(driver_rows), in_batch_size):
-                        slice_rows = driver_rows[offset: offset + in_batch_size]
+                        slice_rows = driver_rows[offset : offset + in_batch_size]
                         vals = [r[batch_param_name] for r in slice_rows if r.get(batch_param_name) is not None]
                         if not vals:
                             continue
@@ -91,14 +94,14 @@ def _execute_db_query(
             first_batch = next(gen, None)
             if cols is None:
                 empty_cols = [c.field_name for c in version.columns] or ["result"]
-                return stream_rows_to_pg_copy(pg_conn, schema_name, step.alias, empty_cols, [], version.columns)
+                return ctx.copy_rows(step.alias, empty_cols, [], version.columns)
 
             def combined():
                 if first_batch:
                     yield first_batch
                 yield from gen
 
-            return stream_rows_to_pg_copy(pg_conn, schema_name, step.alias, cols, combined(), version.columns)
+            return ctx.copy_rows(step.alias, cols, combined(), version.columns)
 
     bind_vars = extract_bind_params(version.sql_text, scalar_params)
     with conn_ctx as ext_conn, ext_conn.cursor() as cur:
@@ -111,24 +114,26 @@ def _execute_db_query(
             while rows := cur.fetchmany(chunk_size):
                 yield rows
 
-        return stream_rows_to_pg_copy(pg_conn, schema_name, step.alias, cols, batches(), version.columns)
+        return ctx.copy_rows(step.alias, cols, batches(), version.columns)
 
 
 def _execute_file_upload(
-    pg_conn: psycopg.Connection,
-    schema_name: str,
+    ctx: RunContext,
     step: PipelineStep,
     dataset: Dataset,
     version: DatasetVersion,
-    params_values: dict[str, Any],
 ) -> int:
-    uploaded_path = params_values.get(f"__file_step_{step.step_order}") or params_values.get(f"__file_{dataset.code}")
+    uploaded_path = ctx.params_values.get(f"__file_step_{step.step_order}") or ctx.params_values.get(
+        f"__file_{dataset.code}"
+    )
     if not uploaded_path or not Path(uploaded_path).exists():
         raise ValueError(f"Не загружен файл для датасета '{dataset.title}'")
 
     p = Path(uploaded_path)
     ext = p.suffix.lower()
-    allowed_ext = [e.strip().lower() for e in (version.allowed_extensions or ".xlsx,.xls,.csv").split(",") if e.strip()]
+    allowed_ext = [
+        e.strip().lower() for e in (version.allowed_extensions or ".xlsx,.xls,.csv").split(",") if e.strip()
+    ]
     if allowed_ext and ext not in allowed_ext:
         raise ValueError(f"Недопустимый формат файла '{ext}'. Разрешены: {', '.join(allowed_ext)}")
 
@@ -175,15 +180,10 @@ def _execute_file_upload(
     else:
         df = df.rename({col: sanitize_col(col, idx) for idx, col in enumerate(df.columns, start=1)})
 
-    return stream_rows_to_pg_copy(pg_conn, schema_name, step.alias, df.columns, [df.rows()], version.columns)
+    return ctx.copy_rows(step.alias, df.columns, [df.rows()], version.columns)
 
 
-def execute_dataset_step(
-    pg_conn: psycopg.Connection,
-    schema_name: str,
-    step: PipelineStep,
-    params_values: dict[str, Any],
-) -> int:
+def execute_dataset_step(ctx: RunContext, step: PipelineStep) -> int:
     dataset = step.dataset
     if not dataset:
         raise ValueError(f"У шага '{step.alias}' не выбран датасет")
@@ -193,23 +193,21 @@ def execute_dataset_step(
         raise ValueError(f"У датасета '{dataset.title}' отсутствует активная версия")
 
     if dataset.kind == DatasetKind.DB_QUERY:
-        return _execute_db_query(pg_conn, schema_name, step, dataset, version, params_values)
+        return _execute_db_query(ctx, step, dataset, version)
 
     if dataset.kind == DatasetKind.DICTIONARY:
         if not version.file_path:
             raise ValueError(f"У версии справочника '{dataset.title}' не указан файл")
         df = pl.read_parquet(Path(settings.STORAGE_ROOT) / version.file_path)
-        return stream_rows_to_pg_copy(pg_conn, schema_name, step.alias, df.columns, [df.rows()], version.columns)
+        return ctx.copy_rows(step.alias, df.columns, [df.rows()], version.columns)
 
     if dataset.kind == DatasetKind.FILE_UPLOAD:
-        return _execute_file_upload(pg_conn, schema_name, step, dataset, version, params_values)
+        return _execute_file_upload(ctx, step, dataset, version)
 
     if dataset.kind == DatasetKind.PYTHON:
         if not version.handler_name:
             raise ValueError(f"У датасета '{dataset.title}' не указано имя Python-обработчика")
-        scalar_params = resolve_step_scalar_params(step, version, params_values)
-        return execute_python_handler(
-            pg_conn, schema_name, step.alias, version.handler_name, scalar_params
-        )
+        scalar_params = ctx.resolve_params(step, version)
+        return execute_python_handler(ctx, step.alias, version.handler_name, scalar_params)
 
     raise ValueError(f"Тип датасета '{dataset.kind}' пока не поддерживается исполнителем")

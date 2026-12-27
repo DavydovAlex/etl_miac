@@ -1,15 +1,24 @@
-import json
-import re
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.repository import BaseRepository
+from app.core.utils import slugify_code
 from app.modules.datasets.enums import DatasetKind
 from app.modules.datasets.models import Dataset, DatasetColumn, DatasetParam, DatasetVersion
+from app.modules.datasets.schemas import (
+    ColumnsListAdapter,
+    DatasetColumnSchema,
+    DatasetParamSchema,
+    ParamsListAdapter,
+)
 
 class DatasetServiceError(ValueError):
     pass
+
+dataset_repo = BaseRepository(Dataset, not_found_msg="Датасет не найден")
 
 def list_datasets(db: Session, kind: DatasetKind | str | None = None) -> list[Dataset]:
     stmt = select(Dataset).order_by(Dataset.id.desc())
@@ -18,47 +27,37 @@ def list_datasets(db: Session, kind: DatasetKind | str | None = None) -> list[Da
     return list(db.scalars(stmt).all())
 
 def get_dataset(db: Session, dataset_id: int) -> Dataset:
-    dataset = db.get(Dataset, dataset_id)
-    if not dataset:
-        raise LookupError("Датасет не найден")
-    return dataset
+    return dataset_repo.get_or_raise(db, dataset_id)
 
 def _attach_columns_and_params(
     version: DatasetVersion,
-    raw_fields: list[dict[str, Any]],
-    raw_params: list[dict[str, Any]],
+    cols: list[DatasetColumnSchema],
+    params: list[DatasetParamSchema],
 ) -> None:
-    for idx, f in enumerate(raw_fields, start=1):
-        fname = re.sub(r"[^a-zA-Z0-9_]", "_", str(f.get("field_name", "")).strip().lower()).strip("_")
-        if not fname:
+    for idx, c in enumerate(cols, start=1):
+        if not c.field_name:
             continue
-
-        raw_idx = str(f.get("column_index", "")).strip()
-        col_idx = int(raw_idx) if raw_idx.isdigit() and int(raw_idx) > 0 else None
-
         version.columns.append(
             DatasetColumn(
-                field_name=fname,
-                source_column_name=str(f.get("source_column_name", "")).strip() or None,
-                column_index=col_idx,
-                data_type=f.get("data_type", "string"),
-                is_required=bool(f.get("is_required", True)),
-                description=str(f.get("description", "")).strip() or None,
+                field_name=c.field_name,
+                source_column_name=c.source_column_name or None,
+                column_index=c.column_index,
+                data_type=c.data_type,
+                is_required=c.is_required,
+                description=c.description or None,
                 sort_order=idx,
             )
         )
 
-    for idx, p in enumerate(raw_params, start=1):
-        pname = re.sub(r"[^a-zA-Z0-9_]", "_", str(p.get("param_name", "")).strip()).strip("_")
-        if not pname:
+    for idx, p in enumerate(params, start=1):
+        if not p.param_name:
             continue
-
         version.params.append(
             DatasetParam(
-                param_name=pname,
-                param_type=p.get("param_type", "text"),
-                default_label=str(p.get("default_label", "")).strip() or pname,
-                is_required=bool(p.get("is_required", True)),
+                param_name=p.param_name,
+                param_type=p.param_type,
+                default_label=p.default_label or p.param_name,
+                is_required=p.is_required,
                 sort_order=idx,
             )
         )
@@ -68,8 +67,8 @@ def _build_version(
     version_num: int,
     created_by_id: int | None,
     comment: str | None,
-    raw_fields: list[dict[str, Any]],
-    raw_params: list[dict[str, Any]],
+    cols: list[DatasetColumnSchema],
+    params: list[DatasetParamSchema],
     connection_id: int | None = None,
     sql_text: str = "",
     split_column: str = "",
@@ -113,8 +112,16 @@ def _build_version(
     else:
         raise DatasetServiceError("Неизвестный тип датасета")
 
-    _attach_columns_and_params(version, raw_fields, raw_params)
+    _attach_columns_and_params(version, cols, params)
     return version
+
+def _parse_schema_json(fields_json: str, params_json: str) -> tuple[list[DatasetColumnSchema], list[DatasetParamSchema]]:
+    try:
+        cols = ColumnsListAdapter.validate_json(fields_json or "[]")
+        params = ParamsListAdapter.validate_json(params_json or "[]")
+        return cols, params
+    except ValidationError as exc:
+        raise DatasetServiceError("Ошибка разбора списка колонок или параметров") from exc
 
 def create_dataset(
     db: Session,
@@ -128,17 +135,15 @@ def create_dataset(
     params_json: str = "[]",
     **version_kwargs: Any,
 ) -> Dataset:
-    clean_code = re.sub(r"[^a-z0-9_]", "_", code.strip().lower()).strip("_")
-    if not clean_code:
-        raise DatasetServiceError("Код датасета должен содержать латинские буквы или цифры")
-    if db.scalar(select(Dataset).where(Dataset.code == clean_code)):
+    try:
+        clean_code = slugify_code(code, "Код датасета должен содержать латинские буквы или цифры")
+    except ValueError as exc:
+        raise DatasetServiceError(str(exc)) from exc
+
+    if dataset_repo.exists_by_field(db, "code", clean_code):
         raise DatasetServiceError("Датасет с таким кодом уже существует")
 
-    try:
-        raw_fields = json.loads(fields_json or "[]")
-        raw_params = json.loads(params_json or "[]")
-    except json.JSONDecodeError:
-        raise DatasetServiceError("Ошибка разбора списка полей или параметров")
+    cols, params = _parse_schema_json(fields_json, params_json)
 
     dataset = Dataset(
         code=clean_code,
@@ -155,8 +160,8 @@ def create_dataset(
         version_num=1,
         created_by_id=created_by_id,
         comment="Первичная версия",
-        raw_fields=raw_fields,
-        raw_params=raw_params,
+        cols=cols,
+        params=params,
         **version_kwargs,
     )
     db.add(version)
@@ -180,12 +185,7 @@ def create_new_dataset_version(
     **version_kwargs: Any,
 ) -> Dataset:
     dataset = get_dataset(db, dataset_id)
-
-    try:
-        raw_fields = json.loads(fields_json or "[]")
-        raw_params = json.loads(params_json or "[]")
-    except json.JSONDecodeError:
-        raise DatasetServiceError("Ошибка разбора списка полей или параметров")
+    cols, params = _parse_schema_json(fields_json, params_json)
 
     dataset.title = title.strip()
     dataset.description = description.strip() or None
@@ -197,8 +197,8 @@ def create_new_dataset_version(
         version_num=next_ver_num,
         created_by_id=created_by_id,
         comment=comment or f"Версия #{next_ver_num}",
-        raw_fields=raw_fields,
-        raw_params=raw_params,
+        cols=cols,
+        params=params,
         **version_kwargs,
     )
     db.add(version)
@@ -210,6 +210,4 @@ def create_new_dataset_version(
     return dataset
 
 def delete_dataset(db: Session, dataset_id: int) -> None:
-    dataset = get_dataset(db, dataset_id)
-    db.delete(dataset)
-    db.commit()
+    dataset_repo.delete_by_id(db, dataset_id)

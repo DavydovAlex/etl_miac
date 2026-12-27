@@ -87,7 +87,8 @@
           <label class="form-label">Описание</label>
           <input type="text" name="description" class="form-control">
         </div>
-         <!-- Настройки: Запрос к внешней БД -->
+
+        <!-- Настройки: Запрос к внешней БД -->
         <div x-show="type === 'db_query'" class="border rounded p-3 bg-light mb-3">
           <div class="mb-3">
             <label class="form-label">Подключение к БД</label>
@@ -157,70 +158,7 @@
           </div>
         </div>
 
-        <!-- Блок входных bind-переменных -->
-        <div class="border rounded p-3 bg-light mb-3">
-          <div class="d-flex justify-content-between align-items-center mb-2">
-            <span class="fw-bold">Входные bind-переменные (:param)</span>
-            <button type="button" @click="addParam()" class="btn btn-sm btn-outline-primary">+ Переменная</button>
-          </div>
-
-          <template x-for="(p, pIdx) in params" :key="pIdx">
-            <div class="row g-1 mb-2 align-items-center">
-              <div class="col-md-4">
-                <input type="text" x-model="p.param_name" placeholder="имя (date_from)" class="form-control form-control-sm font-monospace">
-              </div>
-              <div class="col-md-4">
-                <input type="text" x-model="p.default_label" placeholder="Подпись (Дата с)" class="form-control form-control-sm">
-              </div>
-              <div class="col-md-3">
-                <select x-model="p.param_type" class="form-select form-select-sm">
-                  {% for val, label in param_types.items() %}
-                  <option value="{{ val }}">{{ label }}</option>
-                  {% endfor %}
-                </select>
-              </div>
-              <div class="col-md-1 text-end">
-                <button type="button" @click="removeParam(pIdx)" class="btn btn-sm btn-ghost-danger px-1">×</button>
-              </div>
-            </div>
-          </template>
-          <div x-show="params.length === 0" class="text-muted small">Без входных параметров.</div>
-        </div>
-
-        <!-- Конструктор схемы колонок -->
-        <div class="border rounded p-3 bg-light">
-          <div class="d-flex justify-content-between align-items-center mb-2">
-            <span class="fw-bold">Схема колонок (Поиск: код → шапка → №)</span>
-            <button type="button" @click="addField()" class="btn btn-sm btn-outline-primary">+ Колонка</button>
-          </div>
-
-          <template x-for="(f, fIdx) in fields" :key="fIdx">
-            <div class="row g-1 mb-2 align-items-center">
-              <div class="col-md-3">
-                <input type="text" x-model="f.field_name" placeholder="код (mo)" class="form-control form-control-sm font-monospace">
-              </div>
-              <div class="col-md-3">
-                <input type="text" x-model="f.source_column_name" placeholder="Шапка (МО)" class="form-control form-control-sm">
-              </div>
-              <div class="col-md-1">
-                <input type="number" x-model="f.column_index" min="1" placeholder="№" class="form-control form-control-sm px-1 text-center">
-              </div>
-              <div class="col-md-3">
-                <select x-model="f.data_type" class="form-select form-select-sm">
-                  {% for val, label in field_types.items() %}
-                  <option value="{{ val }}">{{ label }}</option>
-                  {% endfor %}
-                </select>
-              </div>
-              <div class="col-md-1 text-center" title="Обязательное поле">
-                <input type="checkbox" x-model="f.is_required" class="form-check-input">
-              </div>
-              <div class="col-md-1 text-end">
-                <button type="button" @click="removeField(fIdx)" class="btn btn-sm btn-ghost-danger px-1">×</button>
-              </div>
-            </div>
-          </template>
-        </div>
+        {% include "datasets/_schema_editors.html" %}
       </div>
 
       {% if user.has_perm('source:manage') %}
@@ -230,7 +168,7 @@
       {% endif %}
     </form>
   </div>
-  <!-- Правая колонка: список зарегистрированных датасетов -->
+   <!-- Правая колонка: список зарегистрированных датасетов -->
   <div class="col-lg-6">
     <div class="card">
       <div class="card-header">
@@ -254,9 +192,7 @@
                 <a href="{{ detail_url }}" class="fw-bold text-reset">{{ ds.title }}</a>
                 <div>
                   <code>{{ ds.code }}</code>
-                  {% if ver %}
-                  <span class="badge bg-blue-lt ms-1">v{{ ver.version_num }}</span>
-                  {% endif %}
+                  {% if ver %}<span class="badge bg-blue-lt ms-1">v{{ ver.version_num }}</span>{% endif %}
                 </div>
                 <div class="mt-1">
                   <span class="badge bg-azure-lt">{{ dataset_kinds.get(ds.kind, ds.kind) }}</span>

@@ -163,3 +163,7 @@ def expand_in_clause_batch(
         raise ValueError(f"В SQL не найдена конструкция 'колонка IN (:{param_name})'")
 
     return new_sql, bind_dict
+
+def to_pg_named_sql(sql_text: str) -> str:
+    """Конвертирует bind-переменные формата :param в формат psycopg %(param)s."""
+    return re.sub(r"(?<!:):([a-zA-Z_][a-zA-Z0-9_]*)", r"%(\1)s", sql_text)

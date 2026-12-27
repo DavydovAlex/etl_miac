@@ -11,6 +11,9 @@ from app.core.config import settings
 from app.modules.auth.models import User
 from app.modules.datasets.enums import ColumnDataType, DatasetKind
 from app.modules.datasets.models import Dataset, DatasetColumn, DatasetVersion
+from pydantic import ValidationError
+from app.core.utils import slugify_code
+from app.modules.datasets.schemas import DictionaryGridSchema
 
 class DictionaryServiceError(ValueError):
     pass
@@ -44,9 +47,10 @@ def create_dictionary_shell(
     description: str = "",
     folder_id: int | None = None,
 ) -> Dataset:
-    clean_code = re.sub(r"[^a-z0-9_]", "_", code.strip().lower()).strip("_")
-    if not clean_code:
-        raise DictionaryServiceError("Код справочника должен содержать латинские буквы или цифры")
+    try:
+        clean_code = slugify_code(code, "Код справочника должен содержать латинские буквы или цифры")
+    except ValueError as exc:
+        raise DictionaryServiceError(str(exc)) from exc
 
     if db.scalar(select(Dataset).where(Dataset.code == clean_code)):
         raise DictionaryServiceError("Датасет или справочник с таким кодом уже существует")
@@ -61,6 +65,22 @@ def create_dictionary_shell(
     db.add(dataset)
     db.flush()
     return dataset
+
+
+def create_version_from_grid_json(
+    db: Session,
+    dataset: Dataset,
+    grid_json: str,
+    user: User,
+    comment: str | None = None,
+) -> DatasetVersion:
+    try:
+        grid = DictionaryGridSchema.model_validate_json(grid_json or "{}")
+    except ValidationError as exc:
+        raise DictionaryServiceError("Некорректные данные таблицы") from exc
+
+    return create_version_from_grid(db, dataset, grid.headers, grid.rows, user, comment=comment)
+
 
 def _sanitize_columns(columns: list[str]) -> list[str]:
     """Очищает имена колонок, убирает дубликаты и пустые заголовки."""

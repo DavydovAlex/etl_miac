@@ -1,0 +1,39 @@
+<div class="d-flex justify-content-between align-items-center mb-2">
+  <span class="small fw-medium text-muted">Таблица данных:</span>
+  <div class="btn-list">
+    <button type="button" @click="addCol()" class="btn btn-sm btn-outline-primary">+ Столбец</button>
+    <button type="button" @click="addRow()" class="btn btn-sm btn-outline-secondary">+ Строка</button>
+  </div>
+</div>
+
+<div class="table-responsive border rounded mb-3" style="max-height: 400px;">
+  <table class="table table-sm table-bordered mb-0">
+    <thead class="bg-light">
+      <tr>
+        <template x-for="(h, cIdx) in headers" :key="cIdx">
+          <th style="min-width: 120px;">
+            <div class="d-flex gap-1">
+              <input type="text" x-model="headers[cIdx]" class="form-control form-control-sm fw-bold" placeholder="колонка">
+              <button type="button" @click="removeCol(cIdx)" class="btn btn-sm btn-ghost-danger px-1" title="Удалить столбец">×</button>
+            </div>
+          </th>
+        </template>
+        <th style="width: 34px;"></th>
+      </tr>
+    </thead>
+    <tbody>
+      <template x-for="(row, rIdx) in rows" :key="rIdx">
+        <tr>
+          <template x-for="(cell, cIdx) in row" :key="cIdx">
+            <td class="p-1">
+              <input type="text" x-model="rows[rIdx][cIdx]" class="form-control form-control-sm">
+            </td>
+          </template>
+          <td class="p-1 text-center">
+            <button type="button" @click="removeRow(rIdx)" class="btn btn-sm btn-ghost-danger px-1" title="Удалить строку">×</button>
+          </td>
+        </tr>
+      </template>
+    </tbody>
+  </table>
+</div>
